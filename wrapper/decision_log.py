@@ -79,6 +79,15 @@ class DecisionLogger:
                      "side": side, "move": move, "file": file,
                      "return_sfen": target, "previous_occurrences": occurrences})
 
+    def history_return_rejected(self, sfen: str, ply: int, side: str, move: str,
+                                file: str, target: str, occurrences: int) -> None:
+        """A selected Black book move was declined before returning to history."""
+        self._ensure_game()
+        self._write({"event": "miss", "reason": "book_history_return_guard",
+                     "sfen": sfen, "ply": ply, "side": side,
+                     "rejected_move": move, "file": file,
+                     "return_sfen": target, "previous_occurrences": occurrences})
+
     def miss(self, sfen: str, ply: int, side: str,
              files: dict[str, str] | None = None,
              reason: str | None = None) -> None:

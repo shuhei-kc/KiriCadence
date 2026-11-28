@@ -3,28 +3,46 @@
 # 使い方: このファイルを config.txt に複製して、環境に合わせて書き換える。
 # config.txt は .gitignore で除外されている。
 #
-# 形式はやねうら王 Option 系の `名前 値` (1行1項目)。# 始まりはコメント。
-# 相対パスはこのファイルの場所が基準。
-# BookDir / BookMinDepth / TieBreak / BookDepthBonus / BookPVMaxPly / BookMinerLive / BookMinerWork は usinewgame ごとに再読込される。
+# `名前 値` の1行1項目。# 始まりはコメント。相対パスはこのファイルの場所基準。
+# ★印は usinewgame（次の対局開始）ごとに再読込。それ以外はエンジン再起動で反映。
 
-EnginePath    engine/suisho11plus/YaneuraOu_SFNN_halfka2_1024_7_64_k3k3-V970DEV_AVX512.exe
-BookDir       book
-BookMinDepth  2
-TieBreak      deep2
-# 不利局面だけ選択用 value + a*depth。0=無効、小数指定可（例0.5）。USI出力は元value。
-BookDepthBonus 0
-# 採用手を含む読み筋の上限。1で従来の１手表示。usinewgameで再読込。
-BookPVMaxPly 8
-# 自戦で定跡を外れた最初の局面を既存BookMiner GUIへ送る（件数制限なし）。
-# 次の定跡復帰→外れで再び送る。検討・予測ponder・同じ局面の重複は除外。
-BookMinerLive 0
-BookMinerWork YOSC/runtime/gui
-LogDir        logs
+# --- エンジン ---
+EnginePath     engine/YaneuraOu.exe
 EngineEncoding utf-8
+# 将棋GUIの設定に関係なく固定する（0にするとGUIに従う）
+EngineThreads  0
+EngineHash     0
+# その他のエンジンオプション（GUIの指定より優先）。isreadyごとに読み直す。
+# 使うなら engine-options-sample.txt を engine-options.txt に複製して下の行を有効にする。
+#EngineOptionsFile engine-options.txt
 
-# 定跡修正システムへの連携: 対局中に自分の評価値が決着水準に達したら、
-# 実際の終局を待たずその時点の棋譜をタスクとして書き出す (1対局1回)。
-# TaskEmitOn: loss=負け側のときだけ(既定) / win=勝ち側だけ / both=両方
-TaskDir       makebook/tasks
+# --- 定跡 ---
+# ★ 共有フォルダ上の定跡を直接指してもよい（例: \\server\share\book）
+BookDir        book
+BookMinDepth   1
+TieBreak       deep2
+# ★ 不利局面だけ選択用 value + a*depth。0=無効、小数指定可（例0.5）。USI出力は元value。
+BookDepthBonus 0
+# ★ 採用手を含む読み筋の上限。1で１手表示。
+BookPVMaxPly   8
+# ★ 照会しないファイル（ファイル名glob）。book-ignore-sample.txt を複製して使う。
+#BookIgnoreFile book-ignore.txt
+# ★ ファイル名の手番(b/w/x)をこのPCだけ読み替える。book-side-sample.txt を複製して使う。
+#BookSideFile   book-side.txt
+
+# --- 定跡離脱・depth0候補を BookMiner GUI へ送る（任意。BookMiner本体は同梱しない） ---
+# ★ 0なら送らない。1にするときは bookminer-remote-sample.json を
+#    bookminer-remote.json に複製し、受付箱の場所を書く。
+BookMinerLive  0
+#BookMinerWork  \\server\share\bookminer\runtime\gui
+#BookMinerRemoteConfig bookminer-remote.json
+
+# --- 定跡修正タスクの書き出し（任意） ---
+# 対局中に自分の評価値が決着水準に達したら、その時点の棋譜を書き出す（1対局1回）。
+# TaskDir が空なら書き出さない。TaskEmitOn: loss=負け側だけ / win=勝ち側だけ / both
+#TaskDir        tasks
 TaskEvalThreshold 1000
-TaskEmitOn    loss
+TaskEmitOn     loss
+
+# --- ログ ---
+LogDir         logs

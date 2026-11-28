@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "transport": "shared_inbox",
+  "work": "\\\\server\\share\\bookminer\\runtime\\gui",
+  "remote_root": "D:\\bookminer-host-root",
+  "share_root": "\\\\server\\share",
+  "book_extend_ply": 6,
+  "eval_limit": 2000,
+  "game_ply_limit": 200,
+  "heartbeat_wait_seconds": 6,
+  "receipt_wait_seconds": 15
+}

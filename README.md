@@ -1,105 +1,110 @@
 # KiriCadence
 
+定跡USIラッパー。将棋GUI / floodgate クライアントからは1つのエンジンに見え、
+優先度順に定跡を引いて、無ければ本体エンジンに渡す。対局中に定跡を外れた局面を
+BookMiner GUI の受付箱へ送る連携も持つ（任意）。
+
+設計は [DESIGN.md](DESIGN.md)。
+
+**含まないもの**: 定跡・エンジン・評価関数・棋譜、そして **BookMiner 本体**
+（採掘エンジン・GUI・ペタショック化）。このリポジトリにあるのは、
+既に動いている BookMiner GUI へ局面を「投入する側」のコードだけ。
+
+## 構成
+
+```
+KiriCadence/
+  run.bat                  将棋GUIにエンジンとして登録する
+  config.txt               設定（config-sample.txt を複製して作る）
+  book-ignore.txt          使わない定跡ファイル（任意）
+  book-side.txt            定跡の採用手番の読み替え（任意）
+  engine-options.txt       エンジンへ固定で渡すUSIオプション（任意）
+  bookminer-remote.json    定跡離脱の送り先（任意）
+  wrapper/                 ラッパー本体
+  book/                    定跡（共有フォルダを直接指してもよい）
+  logs/                    wrapper.log / decisions.jsonl / bookminer-live/
+```
+
+`config.txt` と上の4つの任意ファイルは環境ごとの設定なので git 管理しない。
+それぞれ `*-sample.*` を複製して作る。
+
+## セットアップ
+
+1. **Python 3.10 以上** と依存を入れる: `python -m pip install -r requirements.txt`（cshogi・numpy）。
+   `run.bat` は `py -3.12` を呼ぶので、別のバージョンならそこを書き換える。
+2. `config-sample.txt` を `config.txt` に複製し、`EnginePath` と `BookDir` を合わせる。
+3. 将棋GUI / floodgate クライアントに `run.bat` をエンジンとして登録する。
+
+定跡は別PCの共有フォルダをそのまま `BookDir` に指定できる。照会のたびに開いて閉じるので、
+対局中に差し替えられても次の照会から反映される。ファイルの増減は次の対局開始から。
+
+## よく変えるところ
+
+どれもエンジン再起動は不要で、次の対局開始（usinewgame）から反映される。
+
+| やりたいこと | 編集するもの |
+|---|---|
+| 使わない定跡を増減 | `book-ignore.txt`（ファイル名のglob、1行1つ）。`BookIgnoreFile` で指す |
+| 定跡の採用手番をこのPCだけ読み替え | `book-side.txt`（`<glob> <b/w/x>`）。`BookSideFile` で指す。ファイル名は変えない |
+| 採掘への送信を止める | `config.txt` の `BookMinerLive 0` |
+| 採用ロジックの値 | `config.txt` の `BookMinDepth` / `TieBreak` / `BookDepthBonus` / `BookPVMaxPly` |
+| エンジンオプションを固定 | `engine-options.txt`（`名前 値`）。`EngineOptionsFile` で指す。isreadyごとに読み直す |
+
+`EngineThreads` / `EngineHash` は将棋GUIの指定に関係なく固定する（0ならGUIに従う）。
+こちらの変更はエンジン再起動で反映。
+
 ## 定跡の読み筋
 
 `BookPVMaxPly 8` で、採用手を含む最大８手をUSIの`info ... pv ...`へ送る。各手で手番に合う全定跡を優先順から照会し直し、a・deep2・depth条件を通常と同じように適用する。途中で上位定跡へ合流すればそちらを使う。
 
-`1`なら従来の１手表示。定跡外れ・終端・循環・先手の千日手回避で終了し、長く指定した場合も延長照会は約200msを目安に打ち切る。表示用の盤面・出現回数・乱数を分け、採用手・生の出力評価値・実対局の記録やBookMiner投入は変えない。延長照会の失敗でも採用手はそのまま返す。
+`1`なら１手表示。定跡外れ・終端・循環・先手の千日手回避で終了し、長く指定した場合も延長照会は約200msを目安に打ち切る。表示用の盤面・出現回数・乱数を分け、採用手・生の出力評価値・実対局の記録やBookMiner投入は変えない。延長照会の失敗でも採用手はそのまま返す。
 
-この機能は次回KiriCadence起動から有効。以後の`BookPVMaxPly`変更は`usinewgame`で再読込する。BookMinerの再起動は不要。
+## BookMiner 連携（任意）
 
-## 自戦中の定跡離脱・depth0候補をBookMinerへ送る
+`BookMinerLive 1` にすると、自戦中に次の局面を BookMiner GUI の受付箱へ送る。
+既定は `0` で、BookMiner が無くても対局できる。
 
-放流用configでは `BookMinerLive 1`、送信先は `BookMinerWork YOSC/runtime/gui`。
-**次回KiriCadence起動から有効**。BookMinerの再起動は不要。
+- **定跡離脱**: 自分の実際の手番で定跡を外れた最初の局面。全USI手順をそのまま渡し、６手延長・eval_limit 2000・200手上限。
+  定跡外のまま続く各手は送らない。定跡へ戻ってから再び外れたら、その離脱も送る。
+- **depth0候補**: 定跡を使った手番で、実際の選択手の**生のvalue−30以上**にある合法なdepth0候補を、
+  valueが高い順（同値はUSI文字順）に最大３手。候補を１手指した後のSFEN単体から同じ条件で送る。
+  選択した定跡ファイルの候補だけが対象で、この判定に `BookDepthBonus` は加えない。
+- 件数制限はない。同じ投入先局面は固定ID（`kc-live-<局面のsha>`）で二重投入しない。
+  複数のPCが同じ受付箱へ送っても重複しない。
+- 対象は usinewgame から gameover までの、時計付き対局goと実際のponderhitだけ。
+  検討・予測ponderだけ・千日手回避・定跡OFF・読込障害は送らない。
+- 対局スレッドは送信を待たない。失敗しても対局は続く。
 
-- 自分の実際の手番で定跡を外れた最初の局面を、その場で既存GUIのenqueueへ送る。６手連続・eval_limit2000・200手上限を使う（2026-11-01変更）。
-- 定跡を使った手番では、実際の選択手の**生のvalue−30以上**にある合法なdepth0候補を、生のvalueが高い順（同値はUSI文字順）に最大３手送る。選択自体にはaとdeep2を使うが、この判定・並び順にはaを加えない。後手番も手番側のvalueで比較する。
-- depth0候補は**その候補を１手指した後のSFEN単体**から６手延長・eval_limit2000・200手上限。１局面から最大３件を同時に受け付け、別の手番でも再び判定する。選択した定跡ファイルの候補だけが対象。depth1以上、非合法手、終端手は送らない。
-- 定跡外のまま続く各手は送らない。定跡へ戻ってから再び外れたら、その離脱も送る。１局１回や３件まで等の件数制限、全体キュー・worker数による拒否はない。
-- 同じ投入先局面は固定IDで二重投入しない。**定跡離脱の本体は全USI手順**をそのまま渡し、未探索の手前の局面も接続する。depth0候補の単体SFEN入力とは区別する。depth0も元の手順を台帳に保持する。
-- usinewgameからgameoverまでの、時計付き対局goと実際のponderhitだけが対象。検討・予測ponderだけ・千日手回避・定跡OFF・読込障害は対象外。
-- 対局スレッドは送信を待たない。BookMinerが停止中なら起動せず記録し、受付不明も別IDで再送しない。**研究課題からの除外はAIの研究追加だけに適用**（2026-11-02指定）。対局中・KiriCompass経由の投入には適用しない。除外した課題の復活や過去入力の遡及投入はしない。配送側の変更は次の送信から有効で、再起動は不要。
+### 送り先
 
-受付記録は `logs/bookminer-live/kc-live-*.json`、実入力は同名 `.txt`、通常ログは `logs/wrapper.log` の `[BookMinerLive]`。`accepted` は受理で、探索完了・478反映とは別。保存・差分ペタ・478への反映は既存GUIが担当する。
-`BookMinerLive 0` で無効化でき、起動後の設定変更は次のusinewgameで反映される。
+`bookminer-remote-sample.json` を `bookminer-remote.json` に複製し、
+`config.txt` の `BookMinerRemoteConfig` で指す。
 
-Git版に含むBookMiner連携と、別途用意するものは
-[YOSC/GIT_PACKAGE.md](YOSC/GIT_PACKAGE.md) を参照。
-
-floodgate に放流しながら、自動で定跡を修正し続けるシステム。
-2つの部品からなる。
-
-| 部品 | 役割 |
-|---|---|
-| **定跡USIラッパー** (`wrapper/`) | 将棋GUI から見ると1つのエンジン。優先度順に定跡を引き、無ければ本体エンジンに渡す。対局中に自分の評価値が決着水準に達したら、その棋譜を修正タスクとして書き出す |
-| **KiriCondenser** (`makebook/`) | 書き出されたタスクを1件ずつ処理し、定跡を修正し続ける常駐プロセス |
-
-設計は [DESIGN.md](DESIGN.md)。
-
-## KiriCondenser — 定跡の自動修正
-
-ラッパーが「負けた」と書き出した棋譜から**課題局面**を1つ決め、
-そこを起点に定跡を直す。これを1サイクルとして、タスクが尽きるまで回し続ける。
-
-1. **課題局面を決める** — 棋譜を終局側から遡り、対象定跡より優先度の高い
-   定跡だけを見て「採用手が登録されている最後の局面」を探す。そこで
-   **実際に指された手**を適用した後が課題局面。定跡を外された変化こそ
-   調べたいので、定跡の採用手ではなく実戦の手を使う。
-2. **前例を取り込む** — 課題局面を含む対局を棋譜DBから新しい順に取得し、
-   評価値が決着水準に達するまで検討する。**勝ち側の手を登録し、負け側の手は
-   分岐点まで遡って削除する** (実際の対局結果は見ない)。一度使った対局は
-   記録して次から飛ばすので、呼ぶたび自然に古い方へ進む。
-3. **自己対局する** — 課題局面から連続対局し、どちらかが規定連勝するまで続ける。
-   学習規則は前例取り込みと共通。
-4. **書き出す** — ラッパーが対局中に読んでいても衝突しない形で置き換える。
-
-```bash
-py -3.12 makebook\condenser.py
-```
-
-常駐して `s` (状態) / `t` (課題局面を追加) / `q` (終了) などのコマンドを受け付ける。
-詳細と設定は [makebook/README.md](makebook/README.md)。
-
-## セットアップ
-
-リポジトリにはソースだけが入っている。**定跡・エンジン・棋譜DB・運用データは
-含まれない**ので、各自で用意する。
-
-```bash
-copy config-sample.txt config.txt
-copy makebook\config-sample.txt makebook\config.txt
-```
-
-複製した `config.txt` の `EnginePath` / `BookDir` / `CsaDbPath` を自分の環境に
-合わせる。あとは以下を置けば動く。
-
-| 置くもの | 場所 | 備考 |
+| `transport` | 経路 | 実装 |
 |---|---|---|
-| USI エンジン | `engine/` | やねうら王系の実行ファイルと評価関数一式。`EnginePath` で指す |
-| 定跡ファイル | `book/` | 命名規約は下記。同梱していない |
-| 棋譜DB (`csa.db`) | 任意 | `CsaDbPath` で指す。定跡修正機能を使う場合のみ |
+| `shared_inbox` | BookMiner GUI の作業フォルダ（`work`）を共有フォルダ越しに見て、その `control/` 受付箱へ直接書く | `wrapper/shared_bookminer.py` |
+| 指定なし | `ssh_command`（固定の引数配列）へJSONをstdinで送る | `wrapper/remote_bookminer.py` |
 
-依存は **Python 3.10 以上** + cshogi + numpy。
-`python -m pip install -r requirements.txt` で導入できる。
-同梱の `.bat` は `py -3.12` を呼ぶので、別のバージョンを使うなら
-そこを書き換える。
+`shared_inbox` では、GUIの生存を `gui-status.json` の心拍で判定する。心拍が止まっていれば投入しない。
+停止中のGUIを起動することはなく、送信済みかもしれない入力を別IDで送り直すこともない。
+`remote_root` / `share_root` は、GUI側のローカルパスで返ってくる受理記録を共有パスへ読み替えるための対応。
 
-## 使い方
+受付側に必要なのは、`gui-status.json` と `control/` の受付・結果確認に対応した BookMiner GUI。
+素の BookMiner 実行ファイルへ直接つなぐ方式ではなく、GUIのソースや採掘本体はこのリポジトリに含まれない。
 
-将棋GUI / floodgate クライアントにはエンジンとして `run.bat` を登録する
-(内部で `py -3.12 wrapper\main.py` を起動)。
+`BookMinerRemoteConfig` を指定しない場合、`wrapper/bookminer_live.py` は同じPCの
+`YOSC/tools/`（BookMiner GUI 側のツール。**このリポジトリには含まれない**）を使って投入しようとする。
+BookMiner GUI を動かしているPC自身のための経路。
 
-```
-KiriCadence/
-  config.txt   設定 (やねうら王 Option 系の「名前 値」形式)
-  run.bat      エンジン登録用
-  book/        優先定跡 (下記の命名規約)
-  engine/      USIエンジン (実行ファイルと評価関数)
-  logs/        wrapper.log / decisions.jsonl
-  wrapper/     ラッパー本体
-  makebook/    KiriCondenser (定跡の自動修正)
-```
+### 記録
+
+受付記録は `logs/bookminer-live/kc-live-*.json`、実入力は同名 `.txt`、通常ログは `logs/wrapper.log` の `[BookMinerLive]`。
+`accepted` は受理であって、探索完了や定跡への反映とは別。保存・ペタショック化・定跡への反映は BookMiner GUI 側の仕事。
+
+## 定跡修正タスクの書き出し（任意）
+
+`TaskDir` を指定すると、対局中に自分の評価値が `TaskEvalThreshold`（既定1000）に達した時点の棋譜を
+タスクとして書き出す（1対局1回、既定は負け側のときだけ）。書き出したタスクを処理する側はこのリポジトリに含まれない。
 
 ## book/ の命名規約
 
@@ -135,13 +140,17 @@ KiriCadence/
   差が2順位連続で同じ向きについた所で、相手の有力な選択肢が少ない側を選ぶ
   (DESIGN.md §6.2)。従来の `deep` (最初の差で決める) / `random` / `first` も選択可。
 - **千日手**: 先手番で同一局面2回目以降は定跡をフル無視してエンジンに
-  打開させる。後手番では、現局面が定跡に登録されていれば、全合法手から
+  打開させる。初出局面でも、通常選択した先手定跡手の着手後が棋譜内の既出局面なら
+  その手を不採用にして直接エンジンへ渡す（同点手・別ファイルへの選び直しはしない）。
+  この回避をBookMinerへの定跡離脱・depth0投入には数えず、定跡PVも直前で止める。
+  2026-11-26の追加判定は次回KiriCadenceプロセス起動から有効。BookMiner再起動は不要。
+  後手番では、現局面が定跡に登録されていれば、全合法手から
   この対局の既出局面へ1手で戻れる手を最優先する（未登録手も対象）。
   盤面・手番・持駒を一致判定し、手数は無視する。戻れなければ通常の定跡選択。
 - 非合法手・終端手 (none/resign/win/null) は採用前に除外。
 - 判定は毎go行うため、定跡を外れても合流すれば復帰する。
 - 全判定を `logs/decisions.jsonl` (game_id付きJSONL) に記録
-  → 将来の自動定跡修正システムの入力。
+  → 定跡修正の入力に使える。
 
 ## 検証・テスト
 
@@ -169,17 +178,8 @@ YaneuraOu-ScriptCollection からの vendor コピーで、こちらも MIT
 [wrapper/LICENSE.YaneuraOu-ScriptCollection.txt](wrapper/LICENSE.YaneuraOu-ScriptCollection.txt)
 を参照。
 
-## 先行例・参考
+## 参考
 
-本システムは独自の発明ではない。中心的な発想も学習規則も先行実装に依っている。
-
-- **[HiraganaSuisho](https://github.com/tayayan/HiraganaSuisho)** (tayayan 氏, MIT)
-  — 「読み込んだ定跡の悪い変化を連続対局で自動的に特定して潰す」という、
-  本システムの根幹にあたる発想の先行実装。**実装にあたって同ソフトのコードを
-  参照している。**
 - **[YaneuraOu-ScriptCollection](https://github.com/yaneurao/YaneuraOu-ScriptCollection)**
   (yaneurao 氏, MIT) — `wrapper/yaneuraou_book_lib.py` は同リポジトリ CommonLib の
-  **無改変コピー** ([wrapper/VENDOR.md](wrapper/VENDOR.md))。定跡の学習規則は
-  makebook4 の「勝ち手は加算 / 負け手は分岐点まで遡って削除」をそのまま採っており、
-  KiriCondenser のプロセス駆動方式 (子プロセスとして起動し stdin でコマンドを送る) は
-  BookMiner に倣っている。
+  **無改変コピー** ([wrapper/VENDOR.md](wrapper/VENDOR.md))。

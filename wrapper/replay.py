@@ -27,6 +27,7 @@ from book_repo import BookRepository, board_sfen_main
 from config import ConfigError, load_config
 from selector import make_tie_breaker
 from sfen_guard import validate_sfen
+from main import black_book_return_target
 
 import random
 
@@ -83,7 +84,7 @@ def run_probe(config, position_arg, sfen_arg) -> int:
           f"TieBreak: {config.tie_break}")
 
     repo = BookRepository(log=lambda m: print(f"  {m}"))
-    repo.refresh(config.book_dir)
+    repo.refresh(config.book_dir, config.book_ignore_file, config.book_side_file)
 
     if is_black and counts.get(sfen_main, 0) >= 2:
         print(f"→ 既出局面 (x{counts[sfen_main]}) のため先手は定跡フル無視 "
@@ -100,6 +101,11 @@ def run_probe(config, position_arg, sfen_arg) -> int:
     if hit is None:
         print("→ 全ファイルミス → エンジンへ")
     else:
+        target = black_book_return_target(board, counts, hit.usi)
+        if target is not None:
+            print(f"→ 定跡手 {hit.usi} は既出局面へ戻るため不採用 "
+                  f"(既出{counts[target]}回 book={hit.file_name}) → エンジンへ")
+            return 0
         print(f"→ 採用: {hit.usi} (value={hit.value} depth={hit.depth}"
               f"{' flip' if hit.flipped else ''} book={hit.file_name})")
     return 0
@@ -135,7 +141,7 @@ def check_ybb_sorted(path: str) -> tuple[bool, str]:
 
 def run_check_book(config) -> int:
     repo = BookRepository(log=lambda m: print(f"  {m}"))
-    repo.refresh(config.book_dir)
+    repo.refresh(config.book_dir, config.book_ignore_file, config.book_side_file)
     if not repo.files:
         print(f"定跡ファイルがありません: {config.book_dir}")
         return 1

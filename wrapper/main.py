@@ -35,6 +35,7 @@ from selector import make_tie_breaker
 from sfen_guard import validate_sfen
 from task_emitter import TaskEmitter
 from bookminer_live import LiveBookMiner
+from live_position import LivePosition
 
 VERSION = "1.3"
 
@@ -84,6 +85,19 @@ def history_return_move(board, counts, hit, misses):
     return None
 
 
+def black_book_return_target(board, counts, usi):
+    """Reject the selected Black book move if its exact child is in history."""
+    if board.turn != cshogi.BLACK:
+        return None
+    child = board.copy()
+    move = child.move_from_usi(usi)
+    if not move or not child.is_legal(move):
+        return None
+    child.push(move)
+    target = board_sfen_main(child)
+    return target if counts.get(target, 0) else None
+
+
 class Wrapper:
     def __init__(self, config: Config):
         self.config = config
@@ -97,12 +111,14 @@ class Wrapper:
         self.engine = EngineProxy(config.engine_path, config.engine_encoding,
                                   self.log)
         self.repo = BookRepository(self.log)
-        self.repo.refresh(config.book_dir)
+        self.repo.refresh(config.book_dir, config.book_ignore_file,
+                          config.book_side_file)
         self.tie_breaker = make_tie_breaker(config.tie_break)
         self.decisions = DecisionLogger(
             os.path.join(config.log_dir, "decisions.jsonl"), self.log)
         self.rng = random.Random()
         self.live_bookminer = LiveBookMiner(config, self.log)
+        self.live_position = LivePosition(os.path.join(config.log_dir, "live-position.json"), self.log)
         if config.bookminer_live:
             self.log(f'[BookMinerLive] 有効: 定跡離脱を即時送信（件数制限なし） work={config.bookminer_work}')
         self._book_probe_state = 'skip'
@@ -143,6 +159,8 @@ class Wrapper:
 
         # --- 自前オプション ---
         self.book_enabled = True
+        self.forced_options: dict[str, str] = {}
+        self._load_forced_options()
 
         self.reader_thread: threading.Thread | None = None
 
@@ -162,6 +180,16 @@ class Wrapper:
             for line in lines:
                 print(line)
             sys.stdout.flush()
+        for line in lines:
+            if line.startswith("bestmove "):
+                self._live(self.live_position.bestmove, line)
+
+    def _live(self, fn, *args) -> None:
+        """観戦用の書き出し (live_position.py)。対局を止めないよう例外は握る。"""
+        try:
+            fn(*args)
+        except Exception as e:
+            self.log(f"[Live] 予期しないエラー (対局は続行): {e!r}")
 
     def _start_reader(self) -> None:
         self.reader_thread = threading.Thread(target=self._engine_reader,
@@ -508,6 +536,16 @@ class Wrapper:
                 self._book_probe_state = 'miss'
             return None
 
+        target = black_book_return_target(self.board, self.position_counts, hit.usi)
+        if target is not None:
+            self.log(f"[Book] 先手定跡手 {hit.usi} は既出局面へ戻るため不採用 "
+                     f"(既出{self.position_counts[target]}回 book={hit.file_name}) → エンジンへ")
+            self.decisions.history_return_rejected(sfen_main, self.ply, side,
+                hit.usi, hit.file_name, target, self.position_counts[target])
+            # Deliberate repetition avoidance, not a missing-book episode.
+            # Do not try another book/tied move or enqueue depth0 work.
+            return None
+
         tie = ""
         if hit.tie_candidates > 1:
             tie = (f" tie={hit.tie_candidates}@第{hit.decided_at}応手"
@@ -554,6 +592,8 @@ class Wrapper:
                 if returning is None and hit is None:
                     break
                 usi = returning if returning is not None else hit.usi
+                if black_book_return_target(board, counts, usi) is not None:
+                    break
                 move = board.move_from_usi(usi)
                 if not move or not board.is_legal(move):
                     break
@@ -616,6 +656,16 @@ class Wrapper:
 
         elif cmd == "isready":
             if self.engine.alive():
+                if self.config.engine_threads:
+                    forced=f'setoption name Threads value {self.config.engine_threads}'
+                    self.option_journal['Threads']=forced;self.engine.send(forced)
+                if self.config.engine_hash:
+                    forced=f'setoption name USI_Hash value {self.config.engine_hash}'
+                    self.option_journal['USI_Hash']=forced;self.engine.send(forced)
+                self._load_forced_options()
+                for name, value in self.forced_options.items():
+                    forced=f'setoption name {name} value {value}'
+                    self.option_journal[name]=forced;self.engine.send(forced)
                 self.engine.send("isready")
             else:
                 self.send_gui("readyok")
@@ -624,8 +674,11 @@ class Wrapper:
             self._abandon_search("usinewgame")
             self.game_started = True
             self._reload_book_settings()   # config安全部分の再読込 (§7)
-            self.repo.refresh(self.config.book_dir)  # book差し替え反映 (§4.4)
+            self.repo.refresh(self.config.book_dir,  # book差し替え反映 (§4.4)
+                              self.config.book_ignore_file,
+                              self.config.book_side_file)
             self.decisions.newgame()
+            self._live(self.live_position.newgame, self.decisions.game_id)
             self.task_emitter.newgame()
             self.live_bookminer.configure(self.config)
             self.live_bookminer.newgame()
@@ -640,6 +693,7 @@ class Wrapper:
             self._abandon_search("new position")
             self._track_position(parts)
             self.last_position_cmd = line
+            self._live(self.live_position.set_position, line)
             self.engine.send(line)
 
         elif cmd == "go":
@@ -687,8 +741,42 @@ class Wrapper:
         self.config = new_config
         self.tie_breaker = make_tie_breaker(self.config.tie_break)
 
+    def _load_forced_options(self) -> None:
+        """EngineOptionsFile を読み直す。読めなければ前の値を維持。"""
+        path = self.config.engine_options_file
+        if not path:
+            self.forced_options = {}
+            return
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                lines = f.read().splitlines()
+        except OSError as e:
+            self.log(f"[Option] EngineOptionsFile を読めません (前の値 "
+                     f"{self.forced_options} を維持): {path}: {e}")
+            return
+        options: dict[str, str] = {}
+        for raw in lines:
+            text = raw.split("#", 1)[0].strip()
+            if not text:
+                continue
+            pieces = text.split(None, 1)
+            options[pieces[0]] = pieces[1].strip() if len(pieces) > 1 else ""
+        if options != self.forced_options:
+            self.log(f"[Option] 固定オプション ({path}): "
+                     + (", ".join(f"{k}={v}" for k, v in options.items()) or "(なし)"))
+        self.forced_options = options
+
     def _handle_setoption(self, parts, line) -> None:
         name = self._option_name(line)
+        if name=='Threads' and self.config.engine_threads:
+            line=f'setoption name Threads value {self.config.engine_threads}'
+            parts=line.split()
+        if name in ('USI_Hash','Hash') and self.config.engine_hash:
+            line=f'setoption name USI_Hash value {self.config.engine_hash}'
+            parts=line.split(); name='USI_Hash'
+        if name in self.forced_options:
+            line=f'setoption name {name} value {self.forced_options[name]}'
+            parts=line.split()
         value = ""
         if "value" in parts:
             value = " ".join(parts[parts.index("value") + 1:])
@@ -702,6 +790,7 @@ class Wrapper:
 
     def _handle_go(self, parts, line) -> None:
         """go の失敗は GUI を bestmove 待ちで固めるため、投了で閉じる。"""
+        self._live(self.live_position.go, parts, self.decisions.game_id)
         try:
             self._handle_go_impl(parts, line)
         except Exception as e:
@@ -749,6 +838,7 @@ class Wrapper:
 
         ヒット: 探索を放棄 (stop+握りつぶし) して定跡手を即指し。
         ミス: ponderhit をエンジンへ転送して思考続行。"""
+        self._live(self.live_position.ponderhit)
         result = None
         if self.tracking_ok:
             try:

@@ -9,6 +9,7 @@ probe はルックアップの都度 open → close し、ファイルハンド�
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
 import random
@@ -138,11 +139,56 @@ def board_sfen_main(board) -> str:
     return " ".join(board.sfen().split()[:3])
 
 
-def scan_book_dir(book_dir: str, log, warned: set[str]) -> list[BookFileInfo]:
+def read_ignore_patterns(path: str) -> tuple[str, ...]:
+    """BookIgnoreFile を読む。1行1つのファイル名glob、#以降はコメント。
+
+    読めなければ OSError をそのまま投げる (呼び出し側が前の値を維持する)。
+    """
+    with open(path, encoding="utf-8-sig") as f:
+        lines = f.read().splitlines()
+    patterns = []
+    for raw in lines:
+        line = raw.split("#", 1)[0].strip()
+        if line:
+            patterns.append(line)
+    return tuple(patterns)
+
+
+def read_side_overrides(path: str) -> tuple[tuple[str, str], ...]:
+    """BookSideFile を読む。1行1つ `<ファイル名glob> <b/w/x>`、#以降はコメント。
+
+    読めなければ OSError、書式違反は ValueError (呼び出し側が前の値を維持)。
+    """
+    rules = []
+    for lineno, raw in enumerate(read_ignore_patterns(path), start=1):
+        parts = raw.split()
+        if len(parts) != 2 or parts[1].lower() not in ("b", "w", "x"):
+            raise ValueError(f"`<glob> <b/w/x>` の形式ではありません: {raw!r}")
+        rules.append((parts[0], parts[1].lower()))
+    return tuple(rules)
+
+
+def side_override(name: str, rules: tuple[tuple[str, str], ...]) -> str | None:
+    lowered = name.lower()
+    for pattern, side in rules:
+        if fnmatch.fnmatchcase(lowered, pattern.lower()):
+            return side
+    return None
+
+
+def is_ignored(name: str, patterns: tuple[str, ...]) -> bool:
+    lowered = name.lower()
+    return any(fnmatch.fnmatchcase(lowered, p.lower()) for p in patterns)
+
+
+def scan_book_dir(book_dir: str, log, warned: set[str],
+                  ignore: tuple[str, ...] = (),
+                  sides: tuple[tuple[str, str], ...] = ()) -> list[BookFileInfo]:
     """book_dir 直下を走査し、規約に合うファイルを照会順で返す。
 
     規約外のファイル・depth情報の無い .ybb は1回だけ警告する
-    (warned に記録して繰り返さない)。
+    (warned に記録して繰り返さない)。ignore のglobに合うファイルは
+    最初から照会対象に入れない (ヘッダも読まない)。
     """
     try:
         names = os.listdir(book_dir)
@@ -155,6 +201,8 @@ def scan_book_dir(book_dir: str, log, warned: set[str]) -> list[BookFileInfo]:
     infos: list[BookFileInfo] = []
     for name in sorted(names):
         path = os.path.join(book_dir, name)
+        if ignore and is_ignored(name, ignore):
+            continue
         if not os.path.isfile(path):
             continue
         m = FILE_PATTERN.match(name)
@@ -175,7 +223,8 @@ def scan_book_dir(book_dir: str, log, warned: set[str]) -> list[BookFileInfo]:
                 warned.add(name)
                 log(f"[Book] {name}: ybbヘッダを読めません "
                     f"(照会時にio_error扱い): {e}")
-        infos.append(BookFileInfo(path, name, int(m.group(1)), m.group(2)))
+        side = (side_override(name, sides) if sides else None) or m.group(2)
+        infos.append(BookFileInfo(path, name, int(m.group(1)), side))
     return sorted(infos, key=order_key)
 
 
@@ -188,13 +237,57 @@ class BookRepository:
         self._warned: set[str] = set()
         self._unsorted: set[str] = set()   # 順序違反を検出したパス
         self.book_dir: str | None = None
+        self.ignore_file = ""
+        self.ignore: tuple[str, ...] = ()
+        self.side_file = ""
+        self.sides: tuple[tuple[str, str], ...] = ()
 
-    def refresh(self, book_dir: str) -> None:
+    def _load_ignore(self, ignore_file: str) -> None:
+        """BookIgnoreFile を読み直す。読めなければ前のパターンを維持。"""
+        if not ignore_file:
+            if self.ignore:
+                self.log("[Book] BookIgnoreFile 無効化: 除外なし")
+            self.ignore_file, self.ignore = "", ()
+            return
+        try:
+            patterns = read_ignore_patterns(ignore_file)
+        except OSError as e:
+            self.log(f"[Book] BookIgnoreFile を読めません (前の除外 "
+                     f"{list(self.ignore)} を維持): {ignore_file}: {e}")
+            return
+        if patterns != self.ignore or ignore_file != self.ignore_file:
+            self.log(f"[Book] 除外パターン ({ignore_file}): "
+                     f"{', '.join(patterns) if patterns else '(なし)'}")
+        self.ignore_file, self.ignore = ignore_file, patterns
+
+    def _load_sides(self, side_file: str) -> None:
+        """BookSideFile を読み直す。読めない・書式違反なら前の値を維持。"""
+        if not side_file:
+            if self.sides:
+                self.log("[Book] BookSideFile 無効化: ファイル名どおりの手番")
+            self.side_file, self.sides = "", ()
+            return
+        try:
+            rules = read_side_overrides(side_file)
+        except (OSError, ValueError) as e:
+            self.log(f"[Book] BookSideFile を読めません (前の指定 "
+                     f"{list(self.sides)} を維持): {side_file}: {e}")
+            return
+        if rules != self.sides or side_file != self.side_file:
+            self.log(f"[Book] 手番の読み替え ({side_file}): "
+                     + (", ".join(f"{p}→{s}" for p, s in rules) or "(なし)"))
+        self.side_file, self.sides = side_file, rules
+
+    def refresh(self, book_dir: str, ignore_file: str = "",
+                side_file: str = "") -> None:
         self.book_dir = book_dir
         self._unsorted.clear()   # 対局間に修正・差し替えされ得るので再検出
-        old_names = [f.name for f in self.files]
-        self.files = scan_book_dir(book_dir, self.log, self._warned)
-        names = [f.name for f in self.files]
+        self._load_ignore(ignore_file)
+        self._load_sides(side_file)
+        old_names = [f"{f.name}({f.side})" for f in self.files]
+        self.files = scan_book_dir(book_dir, self.log, self._warned,
+                                   self.ignore, self.sides)
+        names = [f"{f.name}({f.side})" for f in self.files]
         if names != old_names:
             if names:
                 self.log(f"[Book] 照会順: {', '.join(names)}")

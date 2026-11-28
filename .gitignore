@@ -5,12 +5,7 @@
 book/
 backups/
 logs/
-makebook/logs/
-makebook/tasks/
-makebook/state.db
-makebook/state.db-shm
-makebook/state.db-wal
-makebook/condenser.lock
+tasks/
 /codex-review/
 /sfen/
 /tournament-books/
@@ -21,18 +16,18 @@ makebook/condenser.lock
 # 依存物 (再配布しない。各自で用意する)
 # ---------------------------------------------------------------------
 engine/
-makebook/engine/
-# BookMiner本体（上流コピー・ローカル改造コピー・同梱GUI）を追跡しない。
-/YOSC/upstream/
-/YOSC/tools/gui_native/
-/YOSC/tools/vendor/
+# BookMiner本体・採掘運用（GUI・ツール・作業場）はこのリポジトリに含めない。
+/YOSC/
+/makebook/
 
 # ---------------------------------------------------------------------
 # 環境ごとの設定 (config-sample.txt を複製して作る)
 # ---------------------------------------------------------------------
 config.txt
-makebook/config.txt
-/YOSC/config/
+/book-ignore.txt
+/book-side.txt
+/engine-options.txt
+/bookminer-remote.json
 
 # ---------------------------------------------------------------------
 # Python

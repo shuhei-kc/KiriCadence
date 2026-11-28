@@ -32,6 +32,18 @@ DEFAULTS = {
     "BookPVMaxPly": "8",    # 採用手を含む定跡読み筋の最大手数。
     "BookMinerLive": "0",
     "BookMinerWork": "YOSC/runtime/gui",
+    "BookMinerRemoteConfig": "",
+    "EngineThreads": "0",  # 0: GUIに従う。正数: このwrapperの固定スレッド数。
+    "EngineHash": "0",     # 0: GUIに従う。正数: USI_Hash(MB)を固定。
+    # GUIの指定より優先するエンジンオプション (`名前 値` を1行1つ)。空なら無効。
+    # isready ごとに読み直すので、次の対局から反映される。
+    "EngineOptionsFile": "",
+    # 照会しない定跡ファイル名のglobを1行1つ書いたファイル。空なら無効。
+    # usinewgameごとに読み直すので、対局を止めずに編集できる。
+    "BookIgnoreFile": "",
+    # ファイル名の b/w/x を読み替える指定 (`<glob> <b/w/x>` を1行1つ)。空なら無効。
+    # usinewgameごとに読み直す。
+    "BookSideFile": "",
     # 定跡修正システムへの連携 (空なら無効)。対局中に自分の評価値が
     # TaskEvalThreshold を超えたら、その時点の棋譜をタスクとして書き出す。
     "TaskDir": "",
@@ -41,7 +53,7 @@ DEFAULTS = {
 }
 
 #: usinewgame ごとに再読込するキー (それ以外は起動時のみ)
-RELOADABLE_KEYS = ("BookDir", "BookMinDepth", "TieBreak", "BookDepthBonus", "BookPVMaxPly", "BookMinerLive", "BookMinerWork")
+RELOADABLE_KEYS = ("BookDir", "BookMinDepth", "TieBreak", "BookDepthBonus", "BookPVMaxPly", "BookMinerLive", "BookMinerWork", "BookMinerRemoteConfig", "BookIgnoreFile", "BookSideFile")
 
 
 class ConfigError(Exception):
@@ -65,6 +77,12 @@ class Config:
     bookminer_live: bool = False
     bookminer_work: str = ""
     book_pv_max_ply: int = 8
+    bookminer_remote_config: str = ""
+    engine_threads: int = 0
+    engine_hash: int = 0
+    book_ignore_file: str = ""
+    engine_options_file: str = ""
+    book_side_file: str = ""
 
 
 def parse_option_text(text: str) -> tuple[dict[str, str], list[str]]:
@@ -205,6 +223,12 @@ def load_config(path: str | None = None) -> tuple[Config, list[str]]:
         bookminer_live=_validate_live(values["BookMinerLive"]),
         bookminer_work=_resolve(base_dir, values["BookMinerWork"]),
         book_pv_max_ply=_validate_book_pv_max_ply(values["BookPVMaxPly"]),
+        bookminer_remote_config=_resolve(base_dir,values['BookMinerRemoteConfig']),
+        engine_threads=_validate_book_min_depth(values['EngineThreads']),
+        engine_hash=_validate_book_min_depth(values['EngineHash']),
+        book_ignore_file=_resolve(base_dir, values['BookIgnoreFile']),
+        engine_options_file=_resolve(base_dir, values['EngineOptionsFile']),
+        book_side_file=_resolve(base_dir, values['BookSideFile']),
     )
     return config, warnings
 
@@ -223,9 +247,15 @@ def reload_book_settings(config: Config) -> tuple[Config, list[str]]:
 
     raw, warnings = parse_option_text(text)
     updated = config
+    if 'BookMinerRemoteConfig' in raw:
+        updated=replace(updated,bookminer_remote_config=_resolve(config.base_dir,raw['BookMinerRemoteConfig']))
     if "BookMinerLive" in raw:
         try: updated = replace(updated, bookminer_live=_validate_live(raw["BookMinerLive"]))
         except ConfigError as e: warnings.append(f'{e} (前の値を維持)')
+    if "BookIgnoreFile" in raw:
+        updated = replace(updated, book_ignore_file=_resolve(config.base_dir, raw["BookIgnoreFile"]))
+    if "BookSideFile" in raw:
+        updated = replace(updated, book_side_file=_resolve(config.base_dir, raw["BookSideFile"]))
     if raw.get("BookMinerWork"):
         updated = replace(updated, bookminer_work=_resolve(config.base_dir, raw["BookMinerWork"]))
 

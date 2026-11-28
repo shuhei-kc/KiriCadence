@@ -108,6 +108,8 @@ class WrapperExitTests(unittest.TestCase):
         self.wrapper.live_bookminer.newgame();self.set_position('7g7f');self.go('go movetime 1000')
         self.wrapper.live_bookminer.queue.join();self.assertEqual(len(self.events),1)
 
+@unittest.skipUnless((BASE.parent/'YOSC/tools/gui_control.py').is_file(),
+                     'local BookMiner GUI tools (YOSC/tools) are not part of this repository')
 class WorkerDeliveryTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.folder=Path(self.tmp.name)
@@ -145,6 +147,14 @@ class WorkerDeliveryTests(unittest.TestCase):
         with patch('gui_control.live_status',return_value=self.status),patch('gui_control.submit',return_value={'state':'rejected'}) as send:
             out=live.deliver(self.event)
         self.assertEqual(out['state'],'rejected');send.assert_called_once()
+
+    def test_live_game_payload_uses_dedicated_pool(self):
+        (self.work/'settings').mkdir()
+        (self.work/'settings/input-routing.json').write_text(json.dumps({'game_worker_pool':'study'}))
+        with patch('gui_control.live_status',return_value=self.status),patch('gui_control.submit',return_value={'state':'rejected'}) as send:
+            live.deliver(self.event)
+        path=send.call_args.args[2]
+        self.assertEqual(path.read_text(encoding='utf-8'),self.event['command']+', book_extend_ply=6, eval_limit=2000, game_ply_limit=200, worker_pool=study\n')
 
     @unittest.skipUnless(os.name=='nt','Windows hidden Tk/owned fake worker')
     @unittest.skipUnless(

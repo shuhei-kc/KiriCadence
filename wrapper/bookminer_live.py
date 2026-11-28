@@ -53,6 +53,7 @@ class LiveBookMiner:
         event={'id':ident,'command':command,'sfen':sfen,'game_id':game_id,'created_unix':time.time(),
                'journal_dir':str(Path(self.config.log_dir)/'bookminer-live'),'work':self.config.bookminer_work,
                **metadata}
+        if self.config.bookminer_remote_config:event['remote_config']=self.config.bookminer_remote_config
         self.queue.put_nowait(event)  # Unbounded: no game/task/worker count limit.
         if self.thread is None:
             self.thread=threading.Thread(target=self._loop,daemon=True,name='BookMinerLive')
@@ -82,11 +83,15 @@ class LiveBookMiner:
 
 def deliver(event):
     """Isolated worker: durable ID, journal and GUI receipt; no miner lifecycle."""
+    if event.get('remote_config'):
+        from remote_bookminer import deliver_remote
+        return deliver_remote(event)
     tools=Path(__file__).resolve().parents[1]/'YOSC/tools'
     sys.path.insert(0,str(tools))
     from gui_control import ControlInbox,live_status,submit
     from gui_workflow import decode
     from compass_tasks_worker import atomic,exclusive,read_json,GAME_EVAL_LIMIT
+    from input_routing import game_pool_suffix
     work=Path(event['work']);folder=Path(event['journal_dir']);ident=event['id']
     with exclusive(folder/(ident+'.lock')):
         path=folder/(ident+'.json');old=read_json(path,{})
@@ -120,7 +125,7 @@ def deliver(event):
             return save('not_submitted',reason='GUI stopped/unavailable/closing; never start it')
         # Book exits retain the full history to fill missing prefixes. Depth0
         # alternatives explicitly start at the child SFEN; the parent is known.
-        row=command+f', book_extend_ply=6, eval_limit={GAME_EVAL_LIMIT}, game_ply_limit=200'
+        row=command+f', book_extend_ply=6, eval_limit={GAME_EVAL_LIMIT}, game_ply_limit=200'+game_pool_suffix(work)
         payload=(row+'\n').encode('utf-8');digest=hashlib.sha256(payload).hexdigest()
         frozen=folder/(ident+'.txt');atomic(frozen,payload)
         save('submitting',input=row,sha256=digest,miner_pid=status.get('miner_pid'))
