@@ -139,6 +139,24 @@ def board_sfen_main(board) -> str:
     return " ".join(board.sfen().split()[:3])
 
 
+def bishop_unpromoted_moves(board, legal: set[str]) -> frozenset[str]:
+    """角を動かす手のうち、成る手も指せるのに成らない手 (USI)。
+
+    角は成って損をすることが無いので、定跡で成と不成が同じ value なら不成を選ばない
+    (_survivors の 2')。成れない場所への移動や、すでに馬の手は含まない。
+    """
+    out = set()
+    for move in board.legal_moves:
+        if cshogi.move_is_drop(move) or cshogi.move_is_promotion(move):
+            continue
+        if cshogi.move_from_piece_type(move) != cshogi.BISHOP:
+            continue
+        usi = cshogi.move_to_usi(move)
+        if usi + "+" in legal:
+            out.add(usi)
+    return frozenset(out)
+
+
 def read_ignore_patterns(path: str) -> tuple[str, ...]:
     """BookIgnoreFile を読む。1行1つのファイル名glob、#以降はコメント。
 
@@ -310,6 +328,7 @@ class BookRepository:
         target = board_sfen_main(board)
         full_sfen = board.sfen()
         legal = {cshogi.move_to_usi(m) for m in board.legal_moves}
+        unpromoted = bishop_unpromoted_moves(board, legal)
         rng = rng or random.Random()
         misses: dict[str, str] = {}
 
@@ -333,7 +352,7 @@ class BookRepository:
             try:
                 result = self._probe_one(probe, info, target, full_sfen,
                                          legal, min_depth, tie_breaker, rng,
-                                         trace, depth_bonus)
+                                         trace, depth_bonus, unpromoted)
             except UnsortedBookError as e:
                 self._unsorted.add(info.path)
                 misses[info.name] = MISS_UNSORTED
@@ -361,11 +380,13 @@ class BookRepository:
     def _probe_one(self, probe, info: BookFileInfo, target: str,
                    full_sfen: str, legal: set[str], min_depth: int,
                    tie_breaker, rng: random.Random,
-                   trace: Callable[[str], None] | None, depth_bonus: float = 0):
+                   trace: Callable[[str], None] | None, depth_bonus: float = 0,
+                   unpromoted: frozenset[str] = frozenset()):
         """1ファイルの照会。BookHit か miss理由 (str) を返す (§5.2-5.3)。"""
         raw_direct = self._probe_checked(probe, target)
         survivors, reason_direct = (
-            self._survivors(raw_direct, False, legal, min_depth, info.name, depth_bonus)
+            self._survivors(raw_direct, False, legal, min_depth, info.name, depth_bonus,
+                            unpromoted)
             if raw_direct is not None else ([], None))
         flipped = False
         if trace and raw_direct is not None:
@@ -389,7 +410,8 @@ class BookRepository:
                     raw_flip = None
             if raw_flip is not None:
                 survivors, reason_flip = self._survivors(
-                    raw_flip, True, legal, min_depth, info.name, depth_bonus)
+                    raw_flip, True, legal, min_depth, info.name, depth_bonus,
+                    unpromoted)
                 flipped = bool(survivors)
                 if trace:
                     trace(f"{info.name}: flipヒット {len(raw_flip)}手 → "
@@ -430,12 +452,15 @@ class BookRepository:
                        tuple(shallow.values()))
 
     def _survivors(self, raw_moves, flip: bool, legal: set[str],
-                   min_depth: int, name: str, depth_bonus: float = 0
+                   min_depth: int, name: str, depth_bonus: float = 0,
+                   unpromoted: frozenset[str] = frozenset()
                    ) -> tuple[list[Candidate], str | None]:
         """§5.3 のフィルタ。(生き残り, 空のときの理由)。
 
         1. 終端手を除く (flip時は反転できない手も除く)
         2. 非合法手を除く (破損定跡による反則負けを防ぐ最後の砦)
+        2'. 角の不成は、同じ value の角成があれば最初に除く (unpromoted)。
+            depth の加点・depth の足切り・count・deep 系のどれよりも先。
         3. 選択用スコア最大の集合を取り、depth < min_depth を除く。
            元の最善valueが負なら value + depth_bonus * depth、それ以外はvalue。
            「depthが足りないのでvalue 2番手を指す」ことはしない (§5.3)。
@@ -465,6 +490,12 @@ class BookRepository:
                      f"{' (flip)' if flip else ''}: {' '.join(dropped)}")
         if not legal_cands:
             return [], MISS_ILLEGAL_ONLY
+
+        if unpromoted:
+            values = {c.usi: c.value for c in legal_cands}
+            legal_cands = [c for c in legal_cands
+                           if not (c.usi in unpromoted
+                                   and values.get(c.usi + "+") == c.value)]
 
         scores = selection_scores(legal_cands, depth_bonus)
         best_score = max(scores)
