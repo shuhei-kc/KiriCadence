@@ -35,6 +35,7 @@ from selector import make_tie_breaker
 from sfen_guard import validate_sfen
 from task_emitter import TaskEmitter
 from bookminer_live import LiveBookMiner
+from book_stop import BookStops
 from live_position import LivePosition
 
 VERSION = "1.3"
@@ -58,6 +59,7 @@ OWN_OPTIONS = (
 
 #: 決定ログの一括miss理由 (§5.1)
 REASON_REPETITION = "repetition_guard"
+REASON_BOOK_STOP = "book_stop"
 
 # These misses still prove that an applicable book contains this position.
 REGISTERED_BOOK_MISSES = frozenset((MISS_NO_MOVES, MISS_TERMINAL_ONLY,
@@ -113,6 +115,8 @@ class Wrapper:
         self.repo = BookRepository(self.log)
         self.repo.refresh(config.book_dir, config.book_ignore_file,
                           config.book_side_file)
+        self.book_stops = BookStops(self.log)
+        self.book_stops.load(config.book_stop_file)
         self.tie_breaker = make_tie_breaker(config.tie_break)
         self.decisions = DecisionLogger(
             os.path.join(config.log_dir, "decisions.jsonl"), self.log)
@@ -504,6 +508,15 @@ class Wrapper:
         is_black = (self.board.turn == cshogi.BLACK)
         side = "b" if is_black else "w"
 
+        # 定跡停止局面 (BookStopFile): この対局の手順に一度でも現れていたら、以後は定跡を使わない。
+        # 意図して外しているので、定跡離脱 (BookMiner への投入) には数えない (state は skip のまま)。
+        stopped = self.book_stops.reached(side, self.position_counts)
+        if stopped is not None:
+            self.log(f"[Book] 定跡停止局面 ({stopped}行目) に到達済みのため、この対局では定跡を使わない")
+            self.decisions.miss(sfen_main, self.ply, side,
+                                reason=REASON_BOOK_STOP)
+            return None
+
         # §5.1 千日手: 先手番で既出2回目以降の局面は定跡フル無視。
         # 後手番は、定跡登録局面なら既出局面へ戻る合法手を優先する。
         if is_black and self.position_counts.get(sfen_main, 0) >= 2:
@@ -674,6 +687,7 @@ class Wrapper:
             self.repo.refresh(self.config.book_dir,  # book差し替え反映 (§4.4)
                               self.config.book_ignore_file,
                               self.config.book_side_file)
+            self.book_stops.load(self.config.book_stop_file)
             self.decisions.newgame()
             self._live(self.live_position.newgame, self.decisions.game_id)
             self.task_emitter.newgame()

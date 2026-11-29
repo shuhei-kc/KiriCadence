@@ -1,0 +1,8 @@
+# 定跡停止局面。ここに書いた局面に一度でも到達した対局では、以後その対局で定跡を使わない。
+# `<b/w/x> position ...` を1行1つ。b=自分が先手番のとき、w=後手番のとき、x=どちらでも (省略時)。
+# 到達の判定は盤面・手番・持駒の一致 (手順が違っても同じ局面なら到達)。# 以降はコメント。
+# 保存すれば次の対局開始（usinewgame）から反映。エンジン再起動は不要。
+# 書き損じ (指せない手など) があると、ファイル全体が前の内容のままになる (wrapper.log に出る)。
+# 例:  w position startpos moves 7g7f 3c3d 2g2f
+#      x position sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/2P6/PP1PPPPPP/1B5R1/LNSGKGSNL w - 2
+

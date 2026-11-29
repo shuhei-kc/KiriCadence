@@ -39,6 +39,9 @@ DEFAULTS = {
     # ファイル名の b/w/x を読み替える指定 (`<glob> <b/w/x>` を1行1つ)。空なら無効。
     # usinewgameごとに読み直す。
     "BookSideFile": "",
+    # 定跡停止局面 (`<b/w/x> position ...` を1行1つ)。空なら無効。
+    # 対局中に一度でも到達したら、その対局では以後定跡を使わない。usinewgameごとに読み直す。
+    "BookStopFile": "",
     # 定跡修正システムへの連携 (空なら無効)。対局中に自分の評価値が
     # TaskEvalThreshold を超えたら、その時点の棋譜をタスクとして書き出す。
     "TaskDir": "",
@@ -57,7 +60,7 @@ REMOVED_KEYS = {
 }
 
 #: usinewgame ごとに再読込するキー (それ以外は起動時のみ)
-RELOADABLE_KEYS = ("BookDir", "BookMinDepth", "TieBreak", "BookDepthBonus", "BookPVMaxPly", "BookMinerLive", "BookMinerWork", "BookMinerRemoteConfig", "BookIgnoreFile", "BookSideFile")
+RELOADABLE_KEYS = ("BookDir", "BookMinDepth", "TieBreak", "BookDepthBonus", "BookPVMaxPly", "BookMinerLive", "BookMinerWork", "BookMinerRemoteConfig", "BookIgnoreFile", "BookSideFile", "BookStopFile")
 
 
 class ConfigError(Exception):
@@ -84,6 +87,7 @@ class Config:
     bookminer_remote_config: str = ""
     book_ignore_file: str = ""
     book_side_file: str = ""
+    book_stop_file: str = ""
 
 
 def parse_option_text(text: str) -> tuple[dict[str, str], list[str]]:
@@ -232,6 +236,7 @@ def load_config(path: str | None = None) -> tuple[Config, list[str]]:
         bookminer_remote_config=_resolve(base_dir,values['BookMinerRemoteConfig']),
         book_ignore_file=_resolve(base_dir, values['BookIgnoreFile']),
         book_side_file=_resolve(base_dir, values['BookSideFile']),
+        book_stop_file=_resolve(base_dir, values['BookStopFile']),
     )
     return config, warnings
 
@@ -259,6 +264,8 @@ def reload_book_settings(config: Config) -> tuple[Config, list[str]]:
         updated = replace(updated, book_ignore_file=_resolve(config.base_dir, raw["BookIgnoreFile"]))
     if "BookSideFile" in raw:
         updated = replace(updated, book_side_file=_resolve(config.base_dir, raw["BookSideFile"]))
+    if "BookStopFile" in raw:
+        updated = replace(updated, book_stop_file=_resolve(config.base_dir, raw["BookStopFile"]))
     if raw.get("BookMinerWork"):
         updated = replace(updated, bookminer_work=_resolve(config.base_dir, raw["BookMinerWork"]))
 

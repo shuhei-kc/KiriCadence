@@ -18,13 +18,14 @@ KiriCadence/
   config.txt               設定（config-sample.txt を複製して作る）
   book-ignore.txt          使わない定跡ファイル（任意）
   book-side.txt            定跡の採用手番の読み替え（任意）
+  book-stop.txt            到達したらその対局で定跡を使わない局面（任意）
   bookminer-remote.json    定跡離脱の送り先（任意）
   wrapper/                 ラッパー本体
   book/                    定跡（共有フォルダを直接指してもよい）
   logs/                    wrapper.log / decisions.jsonl / bookminer-live/
 ```
 
-`config.txt` と上の3つの任意ファイルは環境ごとの設定なので git 管理しない。
+`config.txt` と上の4つの任意ファイルは環境ごとの設定なので git 管理しない。
 それぞれ `*-sample.*` を複製して作る。
 
 ## セットアップ
@@ -45,6 +46,7 @@ KiriCadence/
 |---|---|
 | 使わない定跡を増減 | `book-ignore.txt`（ファイル名のglob、1行1つ）。`BookIgnoreFile` で指す |
 | 定跡の採用手番を読み替え（共有定跡のファイル名は変えない） | `book-side.txt`（`<glob> <b/w/x>`）。`BookSideFile` で指す |
+| ある局面に到達した対局では定跡を使わない | `book-stop.txt`（`<b/w/x> position …`）。`BookStopFile` で指す |
 | 採掘への送信を止める | `config.txt` の `BookMinerLive 0` |
 | 採用ロジックの値 | `config.txt` の `BookMinDepth` / `TieBreak` / `BookDepthBonus` / `BookPVMaxPly` |
 
@@ -166,6 +168,11 @@ BookMiner GUI を動かしているPC自身のための経路。
   後手番では、現局面が定跡に登録されていれば、全合法手から
   この対局の既出局面へ1手で戻れる手を最優先する（未登録手も対象）。
   盤面・手番・持駒を一致判定し、手数は無視する。戻れなければ通常の定跡選択。
+- **定跡停止局面** (`BookStopFile`): 書いた局面に一度でも到達した対局では、以後の自分の手番で
+  定跡を使わずエンジンに任せる。次の対局で元に戻る。行頭の `b`/`w`/`x` は、自分が先手番・後手番・
+  どちらの対局に効かせるか。到達は盤面・手番・持駒の一致で見て、手順が違っても同じ局面なら到達。
+  その局面が相手の手番でもよい。意図して外すので、BookMinerへの定跡離脱・depth0投入には数えない。
+  書き損じのあるファイルは丸ごと前の内容を維持する（止めたい局面が黙って外れないように）。
 - 非合法手・終端手 (none/resign/win/null) は採用前に除外。
 - 判定は毎go行うため、定跡を外れても合流すれば復帰する。
 - 全判定を `logs/decisions.jsonl` (game_id付きJSONL) に記録

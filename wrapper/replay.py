@@ -28,6 +28,7 @@ from config import ConfigError, load_config
 from selector import make_tie_breaker
 from sfen_guard import validate_sfen
 from main import black_book_return_target
+from book_stop import BookStops
 
 import random
 
@@ -85,6 +86,13 @@ def run_probe(config, position_arg, sfen_arg) -> int:
 
     repo = BookRepository(log=lambda m: print(f"  {m}"))
     repo.refresh(config.book_dir, config.book_ignore_file, config.book_side_file)
+
+    stops = BookStops(log=lambda m: print(f"  {m}"))
+    stops.load(config.book_stop_file)
+    stopped = stops.reached("b" if is_black else "w", counts)
+    if stopped is not None:
+        print(f"→ 定跡停止局面 ({stopped}行目) に到達済みのため定跡を使わない → エンジンへ")
+        return 0
 
     if is_black and counts.get(sfen_main, 0) >= 2:
         print(f"→ 既出局面 (x{counts[sfen_main]}) のため先手は定跡フル無視 "
