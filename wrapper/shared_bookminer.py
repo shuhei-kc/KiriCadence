@@ -135,7 +135,7 @@ def deliver_shared(event: dict, cfg: dict) -> dict:
         now = time.time()
         request = {'id': ident, 'action': 'enqueue', 'created_unix': now,
                    'expires_unix': now + 300, 'sha256': digest, 'count': 1,
-                   'source_file': 'X3:' + str(frozen)}
+                   'source_file': 'remote:' + str(frozen)}
         _atomic_bytes(control / 'payloads' / (ident + '.txt'), payload)
         _atomic_bytes(control / 'inbox' / (ident + '.json'),
                       json.dumps(request, ensure_ascii=False).encode('utf-8'))

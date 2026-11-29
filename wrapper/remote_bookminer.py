@@ -57,7 +57,7 @@ def deliver_remote(event, transport=None):
         uncertain=old.get('state') in ('submitting','queued','received','submitted','unknown')
         request=({'protocol':1,'action':'result','id':ident,'wait_seconds':5} if uncertain else
                  {'protocol':1,'action':'enqueue','id':ident,'positions':[event['command']],
-                  'options':options,'wait_seconds':5,'label':'X3/Cadence '+event.get('trigger','book_exit')})
+                  'options':options,'wait_seconds':5,'label':'KiriCadence '+event.get('trigger','book_exit')})
         suffix=', '+', '.join(k+'='+str(options[k]) for k in ('book_extend_ply','eval_limit','game_ply_limit','worker_pool'))
         payload=event['command']+suffix+'\n'
         expected=hashlib.sha256(payload.encode('utf-8')).hexdigest()
