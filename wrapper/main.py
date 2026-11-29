@@ -159,8 +159,7 @@ class Wrapper:
 
         # --- 自前オプション ---
         self.book_enabled = True
-        self.forced_options: dict[str, str] = {}
-        self._load_forced_options()
+        self._engine_option_notes: set[str] = set()
 
         self.reader_thread: threading.Thread | None = None
 
@@ -250,6 +249,14 @@ class Wrapper:
             return  # RECOVERY中の出力はGUIへ中継しない (§8)
 
         head = line.split(maxsplit=1)[0]
+
+        # エンジンが engine_options.txt で固定した値・書き損じを記録に残す。
+        # isready のたびに同じ行が出るので、初めて見た行だけ書く。
+        if ("engine option override" in line
+                or line.startswith("Error : option name not found")):
+            if line not in self._engine_option_notes:
+                self._engine_option_notes.add(line)
+                self.log(f"[Engine] {line}")
 
         # 握りつぶし待ちの間の info は放棄した探索の出力なので流さない
         # (エンジンは逐次処理のため、残骸bestmoveより前に届くinfoは必ず
@@ -656,16 +663,6 @@ class Wrapper:
 
         elif cmd == "isready":
             if self.engine.alive():
-                if self.config.engine_threads:
-                    forced=f'setoption name Threads value {self.config.engine_threads}'
-                    self.option_journal['Threads']=forced;self.engine.send(forced)
-                if self.config.engine_hash:
-                    forced=f'setoption name USI_Hash value {self.config.engine_hash}'
-                    self.option_journal['USI_Hash']=forced;self.engine.send(forced)
-                self._load_forced_options()
-                for name, value in self.forced_options.items():
-                    forced=f'setoption name {name} value {value}'
-                    self.option_journal[name]=forced;self.engine.send(forced)
                 self.engine.send("isready")
             else:
                 self.send_gui("readyok")
@@ -741,42 +738,8 @@ class Wrapper:
         self.config = new_config
         self.tie_breaker = make_tie_breaker(self.config.tie_break)
 
-    def _load_forced_options(self) -> None:
-        """EngineOptionsFile を読み直す。読めなければ前の値を維持。"""
-        path = self.config.engine_options_file
-        if not path:
-            self.forced_options = {}
-            return
-        try:
-            with open(path, encoding="utf-8-sig") as f:
-                lines = f.read().splitlines()
-        except OSError as e:
-            self.log(f"[Option] EngineOptionsFile を読めません (前の値 "
-                     f"{self.forced_options} を維持): {path}: {e}")
-            return
-        options: dict[str, str] = {}
-        for raw in lines:
-            text = raw.split("#", 1)[0].strip()
-            if not text:
-                continue
-            pieces = text.split(None, 1)
-            options[pieces[0]] = pieces[1].strip() if len(pieces) > 1 else ""
-        if options != self.forced_options:
-            self.log(f"[Option] 固定オプション ({path}): "
-                     + (", ".join(f"{k}={v}" for k, v in options.items()) or "(なし)"))
-        self.forced_options = options
-
     def _handle_setoption(self, parts, line) -> None:
         name = self._option_name(line)
-        if name=='Threads' and self.config.engine_threads:
-            line=f'setoption name Threads value {self.config.engine_threads}'
-            parts=line.split()
-        if name in ('USI_Hash','Hash') and self.config.engine_hash:
-            line=f'setoption name USI_Hash value {self.config.engine_hash}'
-            parts=line.split(); name='USI_Hash'
-        if name in self.forced_options:
-            line=f'setoption name {name} value {self.forced_options[name]}'
-            parts=line.split()
         value = ""
         if "value" in parts:
             value = " ".join(parts[parts.index("value") + 1:])

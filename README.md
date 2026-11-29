@@ -18,14 +18,13 @@ KiriCadence/
   config.txt               設定（config-sample.txt を複製して作る）
   book-ignore.txt          使わない定跡ファイル（任意）
   book-side.txt            定跡の採用手番の読み替え（任意）
-  engine-options.txt       エンジンへ固定で渡すUSIオプション（任意）
   bookminer-remote.json    定跡離脱の送り先（任意）
   wrapper/                 ラッパー本体
   book/                    定跡（共有フォルダを直接指してもよい）
   logs/                    wrapper.log / decisions.jsonl / bookminer-live/
 ```
 
-`config.txt` と上の4つの任意ファイルは環境ごとの設定なので git 管理しない。
+`config.txt` と上の3つの任意ファイルは環境ごとの設定なので git 管理しない。
 それぞれ `*-sample.*` を複製して作る。
 
 ## セットアップ
@@ -48,10 +47,31 @@ KiriCadence/
 | 定跡の採用手番を読み替え（共有定跡のファイル名は変えない） | `book-side.txt`（`<glob> <b/w/x>`）。`BookSideFile` で指す |
 | 採掘への送信を止める | `config.txt` の `BookMinerLive 0` |
 | 採用ロジックの値 | `config.txt` の `BookMinDepth` / `TieBreak` / `BookDepthBonus` / `BookPVMaxPly` |
-| エンジンオプションを固定 | `engine-options.txt`（`名前 値`）。`EngineOptionsFile` で指す。isreadyごとに読み直す |
 
-`EngineThreads` / `EngineHash` は将棋GUIの指定に関係なく固定する（0ならGUIに従う）。
-こちらの変更はエンジン再起動で反映。
+## エンジンの設定
+
+KiriCadence はエンジンのオプションを持たない。スレッド数・ハッシュなどを将棋GUIの指定に
+関係なく固定したいときは、やねうら王本来の仕組みである **`engine_options.txt`** を
+**エンジンの実行ファイルと同じフォルダ**に置く。
+
+```
+Threads 12
+USI_Hash 4096
+ResignValue 1200
+NetworkDelay 2000
+NetworkDelay2 3000
+```
+
+- 書式は `名前 値`（`名前=値` や、`usi` 応答と同じ `option name ... default ...` の行でもよい）。
+- **コメントは書けない**。`#` で始まる行も「そのような名前のオプションは無い」というエラーになる。
+- 書いた値は将棋GUIからの setoption では変えられなくなる。
+- エンジンは isready のたびにこのファイルを読むが、一度固定した値は書き換えても変わらない。
+  **値の変更・削除はエンジンの再起動で反映**される（行の追加だけは次の isready から効く）。
+- エンジンが固定した値と、名前の書き損じは `logs/wrapper.log` の `[Engine]` に残る。
+
+やねうら王系のエンジンの機能なので、それ以外のエンジンでは効かない。
+以前の `EngineThreads` / `EngineHash` / `EngineOptionsFile` は廃止した。
+`config.txt` に残っていると、起動時に移し先つきの警告を出して無視する。
 
 ## 定跡の読み筋
 

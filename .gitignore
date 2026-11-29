@@ -26,7 +26,6 @@ engine/
 config.txt
 /book-ignore.txt
 /book-side.txt
-/engine-options.txt
 /bookminer-remote.json
 
 # ---------------------------------------------------------------------

@@ -51,18 +51,24 @@ class RemoteDeliveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):deliver_remote(bad,lambda r:self.fail('must not send'))
         result=deliver_remote(self.event,lambda r:{'ok':True,'state':'accepted','count':1,'sha256':'wrong'})
         self.assertEqual(result['state'],'unknown')
-    def test_remote_config_reload_and_threads_override(self):
+    def test_remote_config_reload_and_engine_options_left_to_engine(self):
         path=self.root/'config.txt'
-        path.write_text('EngineThreads 1\nBookMinerRemoteConfig remote.json\n')
-        cfg,_=load_config(str(path));self.assertEqual(cfg.engine_threads,1)
+        path.write_text('EngineThreads 1\nEngineHash 64\nEngineOptionsFile x.txt\nBookMinerRemoteConfig remote.json\n')
+        cfg,warnings=load_config(str(path))
+        # 廃止キーは起動を止めず、移し先つきで警告する
+        self.assertEqual(sum('engine_options.txt' in w for w in warnings),3)
+        self.assertFalse(hasattr(cfg,'engine_threads'))
         self.assertEqual(cfg.bookminer_remote_config,str(self.config))
         path.write_text('BookMinerRemoteConfig\n')
         cfg,_=reload_book_settings(cfg);self.assertEqual(cfg.bookminer_remote_config,'')
         (self.root/'wrapper').mkdir()
         w=make_wrapper(str(self.root/'wrapper'),StubEngine())
-        w.config=replace(w.config,engine_threads=1)
+        # GUI の setoption はそのままエンジンへ渡す (固定はエンジン側の仕事)
         w._handle_setoption('setoption name Threads value 4'.split(),'setoption name Threads value 4')
-        self.assertEqual(w.engine.sent[-1],'setoption name Threads value 1')
-        self.assertEqual(w.option_journal['Threads'],'setoption name Threads value 1')
+        self.assertEqual(w.engine.sent[-1],'setoption name Threads value 4')
+        self.assertEqual(w.option_journal['Threads'],'setoption name Threads value 4')
+        w._handle_engine_line('info string engine option override. name = Threads , value = 1')
+        w._handle_engine_line('info string engine option override. name = Threads , value = 1')
+        self.assertEqual(len(w._engine_option_notes),1)
 
 if __name__=='__main__':unittest.main()

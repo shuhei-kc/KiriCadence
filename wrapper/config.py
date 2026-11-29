@@ -33,11 +33,6 @@ DEFAULTS = {
     "BookMinerLive": "0",
     "BookMinerWork": "YOSC/runtime/gui",
     "BookMinerRemoteConfig": "",
-    "EngineThreads": "0",  # 0: GUIに従う。正数: このwrapperの固定スレッド数。
-    "EngineHash": "0",     # 0: GUIに従う。正数: USI_Hash(MB)を固定。
-    # GUIの指定より優先するエンジンオプション (`名前 値` を1行1つ)。空なら無効。
-    # isready ごとに読み直すので、次の対局から反映される。
-    "EngineOptionsFile": "",
     # 照会しない定跡ファイル名のglobを1行1つ書いたファイル。空なら無効。
     # usinewgameごとに読み直すので、対局を止めずに編集できる。
     "BookIgnoreFile": "",
@@ -50,6 +45,15 @@ DEFAULTS = {
     "TaskEvalThreshold": "1000",
     # loss = 自分が負け側のときだけ投入 (既定)。win / both も指定可。
     "TaskEmitOn": "loss",
+}
+
+#: 廃止したキー。エンジンの設定はやねうら王本来の engine_options.txt
+#: (エンジンの実行ファイルと同じフォルダ) に書く。古い config に残っていたら
+#: 黙って無視せず、移し先を警告する。
+REMOVED_KEYS = {
+    "EngineThreads": "Threads <値>",
+    "EngineHash": "USI_Hash <値>",
+    "EngineOptionsFile": "<名前> <値> (そのファイルの各行)",
 }
 
 #: usinewgame ごとに再読込するキー (それ以外は起動時のみ)
@@ -78,10 +82,7 @@ class Config:
     bookminer_work: str = ""
     book_pv_max_ply: int = 8
     bookminer_remote_config: str = ""
-    engine_threads: int = 0
-    engine_hash: int = 0
     book_ignore_file: str = ""
-    engine_options_file: str = ""
     book_side_file: str = ""
 
 
@@ -96,6 +97,11 @@ def parse_option_text(text: str) -> tuple[dict[str, str], list[str]]:
         parts = line.split(None, 1)
         key = parts[0].strip()
         value = _unquote(parts[1].strip()) if len(parts) > 1 else ""
+        if key in REMOVED_KEYS:
+            warnings.append(
+                f"{key} は廃止 (無視)。エンジンと同じフォルダの engine_options.txt に "
+                f"`{REMOVED_KEYS[key]}` と書く (line {lineno})")
+            continue
         if key not in DEFAULTS:
             warnings.append(f"未知の設定キーを無視: {key} (line {lineno})")
             continue
@@ -224,10 +230,7 @@ def load_config(path: str | None = None) -> tuple[Config, list[str]]:
         bookminer_work=_resolve(base_dir, values["BookMinerWork"]),
         book_pv_max_ply=_validate_book_pv_max_ply(values["BookPVMaxPly"]),
         bookminer_remote_config=_resolve(base_dir,values['BookMinerRemoteConfig']),
-        engine_threads=_validate_book_min_depth(values['EngineThreads']),
-        engine_hash=_validate_book_min_depth(values['EngineHash']),
         book_ignore_file=_resolve(base_dir, values['BookIgnoreFile']),
-        engine_options_file=_resolve(base_dir, values['EngineOptionsFile']),
         book_side_file=_resolve(base_dir, values['BookSideFile']),
     )
     return config, warnings

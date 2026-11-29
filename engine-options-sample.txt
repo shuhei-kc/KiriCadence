@@ -1,8 +1,0 @@
-# エンジンに固定で渡すUSIオプション（将棋GUIの指定より優先）
-# `名前 値` を1行1つ。# 以降はコメント。
-# 対局ごとの isready で読み直すので、保存すれば次の対局から反映（エンジン再起動は不要）。
-# Threads / USI_Hash は config.txt の EngineThreads / EngineHash で固定する。
-# 例:
-#ResignValue   1200
-#NetworkDelay  2000
-#NetworkDelay2 3000

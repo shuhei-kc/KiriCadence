@@ -9,12 +9,8 @@
 # --- エンジン ---
 EnginePath     engine/YaneuraOu.exe
 EngineEncoding utf-8
-# 将棋GUIの設定に関係なく固定する（0にするとGUIに従う）
-EngineThreads  0
-EngineHash     0
-# その他のエンジンオプション（GUIの指定より優先）。isreadyごとに読み直す。
-# 使うなら engine-options-sample.txt を engine-options.txt に複製して下の行を有効にする。
-#EngineOptionsFile engine-options.txt
+# スレッド数・ハッシュなどエンジンのオプションは、ここではなく
+# エンジンの実行ファイルと同じフォルダの engine_options.txt に書く（README参照）。
 
 # --- 定跡 ---
 # ★ 共有フォルダ上の定跡を直接指してもよい（例: \\server\share\book）
