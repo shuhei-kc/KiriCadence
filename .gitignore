@@ -9,7 +9,7 @@ tasks/
 /codex-review/
 /sfen/
 /tournament-books/
-# このPC固有の運用・研究引継ぎ。配布用の仕様はREADME/DESIGNに記載する。
+# 環境固有の運用・研究引継ぎ。配布用の仕様はREADME/DESIGNに記載する。
 /CLAUDE.md
 
 # ---------------------------------------------------------------------

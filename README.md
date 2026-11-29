@@ -45,7 +45,7 @@ KiriCadence/
 | やりたいこと | 編集するもの |
 |---|---|
 | 使わない定跡を増減 | `book-ignore.txt`（ファイル名のglob、1行1つ）。`BookIgnoreFile` で指す |
-| 定跡の採用手番をこのPCだけ読み替え | `book-side.txt`（`<glob> <b/w/x>`）。`BookSideFile` で指す。ファイル名は変えない |
+| 定跡の採用手番を読み替え（共有定跡のファイル名は変えない） | `book-side.txt`（`<glob> <b/w/x>`）。`BookSideFile` で指す |
 | 採掘への送信を止める | `config.txt` の `BookMinerLive 0` |
 | 採用ロジックの値 | `config.txt` の `BookMinDepth` / `TieBreak` / `BookDepthBonus` / `BookPVMaxPly` |
 | エンジンオプションを固定 | `engine-options.txt`（`名前 値`）。`EngineOptionsFile` で指す。isreadyごとに読み直す |

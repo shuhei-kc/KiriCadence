@@ -1,4 +1,4 @@
-"""X3 -> existing Windows SSH receiver, with durable IDs and no blind resend."""
+"""Game PC -> existing Windows SSH receiver, with durable IDs and no blind resend."""
 from contextlib import contextmanager
 import hashlib, json, os, re, subprocess, time, uuid
 from pathlib import Path

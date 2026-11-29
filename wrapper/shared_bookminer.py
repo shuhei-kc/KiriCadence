@@ -1,6 +1,6 @@
-"""X3 -> UM790ProのBookMiner GUI受付箱 (YOSC/runtime/gui/control) へ共有フォルダ経由で投入。
+"""別PCで動くBookMiner GUIの受付箱 (<work>/control) へ共有フォルダ経由で投入。
 
-UM790Pro上のKiriCadenceが bookminer_live.deliver() で行う投入と同じものを、
+BookMiner GUIと同じPCのKiriCadenceが bookminer_live.deliver() で行う投入と同じものを、
 SMB越しに行う (SSHのremote-bookminer経路は使わない)。
 
 - ID は bookminer_live と同じ kc-live-<局面sha>。両機で同じ局面に当たっても

@@ -27,7 +27,7 @@ BookDepthBonus 0
 BookPVMaxPly   8
 # ★ 照会しないファイル（ファイル名glob）。book-ignore-sample.txt を複製して使う。
 #BookIgnoreFile book-ignore.txt
-# ★ ファイル名の手番(b/w/x)をこのPCだけ読み替える。book-side-sample.txt を複製して使う。
+# ★ ファイル名の手番(b/w/x)を、この設定を使う環境だけ読み替える。book-side-sample.txt を複製して使う。
 #BookSideFile   book-side.txt
 
 # --- 定跡離脱・depth0候補を BookMiner GUI へ送る（任意。BookMiner本体は同梱しない） ---

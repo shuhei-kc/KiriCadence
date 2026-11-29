@@ -1,6 +1,6 @@
-"""観戦用に、いまの対局の局面を logs/live-position.json に書き出す (X3 で追加)。
+"""観戦用に、いまの対局の局面を logs/live-position.json に書き出す。
 
-KiriCanvas の追従ツール (C:\\shogi\\tools\\kiricadence-watch) が読む。対局には関わらないので、
+外部の観戦・追従ツールが読む。対局には関わらないので、
 書けなくても何もしない (1 回だけ wrapper.log に残す)。
 
 - 書くのは「実際に盤に現れた局面」だけ:
