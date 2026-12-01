@@ -37,6 +37,7 @@ from task_emitter import TaskEmitter
 from bookminer_live import LiveBookMiner
 from book_stop import BookStops
 from live_position import LivePosition
+from resign import ResignJudge
 
 VERSION = "1.3"
 
@@ -108,7 +109,8 @@ class Wrapper:
         self.log(f"=== KiriCadence v{VERSION} started (pid={os.getpid()}) ===")
         self.log(f"[Config] {config.config_path}")
         self.log(f"[Config] TieBreak={config.tie_break} BookDepthBonus={config.book_depth_bonus} "
-                 f"BookPVMaxPly={config.book_pv_max_ply}")
+                 f"BookPVMaxPly={config.book_pv_max_ply} "
+                 f"BookEdgePawnLast={int(config.book_edge_pawn_last)}")
 
         self.engine = EngineProxy(config.engine_path, config.engine_encoding,
                                   self.log)
@@ -123,6 +125,8 @@ class Wrapper:
         self.rng = random.Random()
         self.live_bookminer = LiveBookMiner(config, self.log)
         self.live_position = LivePosition(os.path.join(config.log_dir, "live-position.json"), self.log)
+        self.resign = ResignJudge(self.log)
+        self.resign.load(config.resign_file)
         if config.bookminer_live:
             self.log(f'[BookMinerLive] 有効: 定跡離脱を即時送信（件数制限なし） work={config.bookminer_work}')
         self._book_probe_state = 'skip'
@@ -278,6 +282,7 @@ class Wrapper:
                         self.decisions.game_id)
                 except Exception as e:
                     self.log(f"[Task] 投入に失敗 (対局は続行): {e!r}")
+            self.resign.observe(line)
 
         if head in ("bestmove", "checkmate"):
             with self.state_lock:
@@ -291,6 +296,8 @@ class Wrapper:
                 else:
                     self.log(f"[Engine] 迷子の{head}を破棄: {line}")
                     return
+            if head == "bestmove":
+                line = self._resign_or(line)
             self.send_gui(line)  # ponder句もそのまま中継
             return
 
@@ -304,6 +311,21 @@ class Wrapper:
                 self.send_gui(*OWN_OPTIONS, "usiok")
                 return
         self.send_gui(line)
+
+    def _resign_or(self, line: str) -> str:
+        """投了タイミング (resign.py)。条件がそろえば bestmove を投了に差し替える。
+        判定の失敗で対局を壊さない: 例外ならエンジンの手をそのまま返す。"""
+        try:
+            if not self.tracking_ok:
+                return line
+            reason = self.resign.decide(line, self.last_position_cmd, self.board)
+        except Exception as e:
+            self.log(f"[Resign] 予期しないエラー (エンジンの手を指す): {e!r}")
+            return line
+        if reason is None:
+            return line
+        self.log(f"[Resign] 投了: {reason} / エンジンの手は {line}")
+        return "bestmove resign"
 
     @staticmethod
     def _option_name(line: str) -> str | None:
@@ -528,7 +550,8 @@ class Wrapper:
 
         hit, misses = self.repo.probe(self.board, self.config.book_min_depth,
                                       self.tie_breaker, self.rng,
-                                      depth_bonus=self.config.book_depth_bonus)
+                                      depth_bonus=self.config.book_depth_bonus,
+                                      edge_pawn_last=self.config.book_edge_pawn_last)
         returning = history_return_move(self.board, self.position_counts,
                                         hit, misses)
         if returning is not None:
@@ -688,6 +711,7 @@ class Wrapper:
                               self.config.book_ignore_file,
                               self.config.book_side_file)
             self.book_stops.load(self.config.book_stop_file)
+            self.resign.load(self.config.resign_file)
             self.decisions.newgame()
             self._live(self.live_position.newgame, self.decisions.game_id)
             self.task_emitter.newgame()
@@ -743,12 +767,14 @@ class Wrapper:
                 or new_config.tie_break != self.config.tie_break
                 or new_config.book_depth_bonus != self.config.book_depth_bonus
                 or new_config.book_pv_max_ply != self.config.book_pv_max_ply
+                or new_config.book_edge_pawn_last != self.config.book_edge_pawn_last
                 or new_config.book_dir != self.config.book_dir):
             self.log(f"[Config] 再読込: BookDir={new_config.book_dir} "
                      f"BookMinDepth={new_config.book_min_depth} "
                      f"TieBreak={new_config.tie_break} "
                      f"BookDepthBonus={new_config.book_depth_bonus} "
-                     f"BookPVMaxPly={new_config.book_pv_max_ply}")
+                     f"BookPVMaxPly={new_config.book_pv_max_ply} "
+                     f"BookEdgePawnLast={int(new_config.book_edge_pawn_last)}")
         self.config = new_config
         self.tie_breaker = make_tie_breaker(self.config.tie_break)
 
@@ -788,6 +814,7 @@ class Wrapper:
         # 検討モードの評価値は対局と無関係なのでタスク投入の対象外にする
         self.task_emitter.set_game_search(
             not any(tok in ("infinite", "mate") for tok in parts[1:]))
+        self.resign.start_search(self._live_game_go, "ponder" in parts[1:])
         if not special and self.tracking_ok:
             # fail-safe: 定跡側の予期しない例外は「定跡ミス」として
             # エンジンに思考させる。wrapperのバグで対局を壊さない (§8)。
@@ -832,6 +859,7 @@ class Wrapper:
         with self.state_lock:
             searching = (self.state == SEARCH)
         if searching:
+            self.resign.ponderhit()
             self.engine.send("ponderhit")
             self._observe_live_bookminer()
         else:

@@ -19,6 +19,7 @@ KiriCadence/
   book-ignore.txt          使わない定跡ファイル（任意）
   book-side.txt            定跡の採用手番の読み替え（任意）
   book-stop.txt            到達したらその対局で定跡を使わない局面（任意）
+  resign.txt               投了タイミングの条件（任意。既定は無効）
   bookminer-remote.json    定跡離脱の送り先（任意）
   wrapper/                 ラッパー本体
   book/                    定跡（共有フォルダを直接指してもよい）
@@ -47,8 +48,9 @@ KiriCadence/
 | 使わない定跡を増減 | `book-ignore.txt`（ファイル名のglob、1行1つ）。`BookIgnoreFile` で指す |
 | 定跡の採用手番を読み替え（共有定跡のファイル名は変えない） | `book-side.txt`（`<glob> <b/w/x>`）。`BookSideFile` で指す |
 | ある局面に到達した対局では定跡を使わない | `book-stop.txt`（`<b/w/x> position …`）。`BookStopFile` で指す |
+| 投了タイミングの有効・無効、各条件、数値 | `resign.txt`（`名前 値`）。`ResignFile` で指す |
 | 採掘への送信を止める | `config.txt` の `BookMinerLive 0` |
-| 採用ロジックの値 | `config.txt` の `BookMinDepth` / `TieBreak` / `BookDepthBonus` / `BookPVMaxPly` |
+| 採用ロジックの値 | `config.txt` の `BookMinDepth` / `TieBreak` / `BookDepthBonus` / `BookPVMaxPly` / `BookEdgePawnLast` |
 
 ## エンジンの設定
 
@@ -176,6 +178,25 @@ BookMiner GUI を動かしているPC自身のための経路。
   どちらの対局に効かせるか。到達は盤面・手番・持駒の一致で見て、手順が違っても同じ局面なら到達。
   その局面が相手の手番でもよい。意図して外すので、BookMinerへの定跡離脱・depth0投入には数えない。
   書き損じのあるファイルは丸ごと前の内容を維持する（止めたい局面が黙って外れないように）。
+- **端歩の後回し** (`BookEdgePawnLast 1`。既定は 0 = 無効): 角換わり（持ち駒が互いに角1枚だけ）の先手番で、
+  同率最善の中に「自分から突く端歩」以外の手があれば、端歩を候補から外す。端歩しか無ければそのまま指す。
+  対象は、後手の歩が1三にいるときの▲1六歩と、9三にいるときの▲9六歩。後手が先に△1四歩・△9四歩と
+  突いているなら受ける手なので対象外。value が違う手には何もしない。depth の足切りの後、
+  採用回数・deep 系タイブレークの前に働く。定跡の読み筋の表示と、タイブレークが比べる先の応手は変えない。
+- **投了タイミング** (`ResignFile`。既定は無効): 設定ファイルで `Enabled 1` にすると、エンジンの bestmove を
+  条件がそろった手番だけ `bestmove resign` に差し替える。指し手の選び方は変えない。
+  定跡手・検討（go infinite / go mate / 時計の無い go）・ponder 中は対象外。
+  1. 評価値が `-Force`（既定 9999。自玉の詰みを含む）以下なら、何があっても投了。
+  2. 評価値が `-Permit`（既定 1000）より上なら投了しない。
+  3. 駒の取り合い中（相手が直前に駒を取った／こちらの最善手が駒を取る）は続行（`HoldOnExchange`）。
+  4. 相手の直前の手が次のどれかなら投了：こちらの陣地への、こちらの駒に利かない駒打ち（歩を含む）／
+     相手自身の陣地への金銀打ち／陣地の外から相手自身の陣地へ入った馬／最後の1枚の持ち駒を打った／
+     最下段の飛車を 1〜4筋 ⇔ 6〜9筋 へ振った。
+
+  各条件の有効・無効と数値は設定ファイルで変えられ、usinewgame ごとに読み直す。`LogOnly 1` なら投了せず
+  「ここで投了していた」を `logs/wrapper.log` の `[Resign]` に書くだけ。条件そのものの書き換え・追加は
+  `wrapper/resign.py` の `rule_*` と `RULES`。エンジン側の `ResignValue` が先に働くと、ここへ来る前に
+  エンジンが投了するので、`Permit` より深い値にしておく。
 - 非合法手・終端手 (none/resign/win/null) は採用前に除外。
 - 判定は毎go行うため、定跡を外れても合流すれば復帰する。
 - 全判定を `logs/decisions.jsonl` (game_id付きJSONL) に記録

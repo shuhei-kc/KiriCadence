@@ -30,6 +30,10 @@ DEFAULTS = {
     "TieBreak": "deep2",
     "BookDepthBonus": "0",  # 不利局面だけの選択用 value + a*depth。出力valueは不変。
     "BookPVMaxPly": "8",    # 採用手を含む定跡読み筋の最大手数。
+    # 1 なら、角換わり (持ち駒が互いに角1枚だけ) の先手番で、同率最善の中に
+    # 自分から突く端歩 (後手の歩が1三のときの▲1六歩、9三のときの▲9六歩) 以外の手があれば
+    # そちらを優先する。既定は 0 (無効)。
+    "BookEdgePawnLast": "0",
     "BookMinerLive": "0",
     "BookMinerWork": "YOSC/runtime/gui",
     "BookMinerRemoteConfig": "",
@@ -42,6 +46,8 @@ DEFAULTS = {
     # 定跡停止局面 (`<b/w/x> position ...` を1行1つ)。空なら無効。
     # 対局中に一度でも到達したら、その対局では以後定跡を使わない。usinewgameごとに読み直す。
     "BookStopFile": "",
+    # 投了タイミングの設定ファイル (wrapper/resign.py)。空なら無効。usinewgameごとに読み直す。
+    "ResignFile": "",
     # 定跡修正システムへの連携 (空なら無効)。対局中に自分の評価値が
     # TaskEvalThreshold を超えたら、その時点の棋譜をタスクとして書き出す。
     "TaskDir": "",
@@ -60,7 +66,7 @@ REMOVED_KEYS = {
 }
 
 #: usinewgame ごとに再読込するキー (それ以外は起動時のみ)
-RELOADABLE_KEYS = ("BookDir", "BookMinDepth", "TieBreak", "BookDepthBonus", "BookPVMaxPly", "BookMinerLive", "BookMinerWork", "BookMinerRemoteConfig", "BookIgnoreFile", "BookSideFile", "BookStopFile")
+RELOADABLE_KEYS = ("BookDir", "BookMinDepth", "TieBreak", "BookDepthBonus", "BookPVMaxPly", "BookEdgePawnLast", "BookMinerLive", "BookMinerWork", "BookMinerRemoteConfig", "BookIgnoreFile", "BookSideFile", "BookStopFile", "ResignFile")
 
 
 class ConfigError(Exception):
@@ -88,6 +94,8 @@ class Config:
     book_ignore_file: str = ""
     book_side_file: str = ""
     book_stop_file: str = ""
+    resign_file: str = ""
+    book_edge_pawn_last: bool = False
 
 
 def parse_option_text(text: str) -> tuple[dict[str, str], list[str]]:
@@ -165,6 +173,12 @@ def _validate_live(raw: str) -> bool:
     return raw.lower() in ('1', 'true')
 
 
+def _validate_flag(key: str, raw: str) -> bool:
+    if raw.lower() not in ('0', '1', 'false', 'true'):
+        raise ConfigError(f'{key} は0/1またはfalse/trueが必要: {raw!r}')
+    return raw.lower() in ('1', 'true')
+
+
 def _validate_book_pv_max_ply(raw: str) -> int:
     try:
         value = int(raw)
@@ -237,6 +251,8 @@ def load_config(path: str | None = None) -> tuple[Config, list[str]]:
         book_ignore_file=_resolve(base_dir, values['BookIgnoreFile']),
         book_side_file=_resolve(base_dir, values['BookSideFile']),
         book_stop_file=_resolve(base_dir, values['BookStopFile']),
+        resign_file=_resolve(base_dir, values['ResignFile']),
+        book_edge_pawn_last=_validate_flag('BookEdgePawnLast', values['BookEdgePawnLast']),
     )
     return config, warnings
 
@@ -266,6 +282,8 @@ def reload_book_settings(config: Config) -> tuple[Config, list[str]]:
         updated = replace(updated, book_side_file=_resolve(config.base_dir, raw["BookSideFile"]))
     if "BookStopFile" in raw:
         updated = replace(updated, book_stop_file=_resolve(config.base_dir, raw["BookStopFile"]))
+    if "ResignFile" in raw:
+        updated = replace(updated, resign_file=_resolve(config.base_dir, raw["ResignFile"]))
     if raw.get("BookMinerWork"):
         updated = replace(updated, bookminer_work=_resolve(config.base_dir, raw["BookMinerWork"]))
 
@@ -290,6 +308,12 @@ def reload_book_settings(config: Config) -> tuple[Config, list[str]]:
             updated = replace(updated, book_depth_bonus=_validate_depth_bonus(raw["BookDepthBonus"]))
         except ConfigError as e:
             warnings.append(f"{e} (前の値 {config.book_depth_bonus} を維持)")
+    if "BookEdgePawnLast" in raw:
+        try:
+            updated = replace(updated, book_edge_pawn_last=_validate_flag(
+                'BookEdgePawnLast', raw['BookEdgePawnLast']))
+        except ConfigError as e:
+            warnings.append(f'{e} (前の値 {int(config.book_edge_pawn_last)} を維持)')
     if "BookPVMaxPly" in raw:
         try:
             updated = replace(updated, book_pv_max_ply=_validate_book_pv_max_ply(raw['BookPVMaxPly']))

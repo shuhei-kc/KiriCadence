@@ -103,7 +103,8 @@ def run_probe(config, position_arg, sfen_arg) -> int:
                              make_tie_breaker(config.tie_break),
                              random.Random(0),
                              trace=lambda m: print(f"  {m}"),
-                             depth_bonus=config.book_depth_bonus)
+                             depth_bonus=config.book_depth_bonus,
+                             edge_pawn_last=config.book_edge_pawn_last)
     for name, reason in misses.items():
         print(f"  {name}: ミス ({reason})")
     if hit is None:

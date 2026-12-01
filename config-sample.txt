@@ -21,12 +21,17 @@ TieBreak       deep2
 BookDepthBonus 0
 # ★ 採用手を含む読み筋の上限。1で１手表示。
 BookPVMaxPly   8
+# ★ 1 なら、角換わり（持ち駒が互いに角1枚だけ）の先手番で、同率最善の中に自分から突く端歩
+#    （後手の歩が1三のときの▲1六歩、9三のときの▲9六歩）以外の手があればそちらを優先する。
+BookEdgePawnLast 0
 # ★ 照会しないファイル（ファイル名glob）。book-ignore-sample.txt を複製して使う。
 #BookIgnoreFile book-ignore.txt
 # ★ ファイル名の手番(b/w/x)を、この設定を使う環境だけ読み替える。book-side-sample.txt を複製して使う。
 #BookSideFile   book-side.txt
 # ★ 到達したら、その対局では以後定跡を使わない局面。book-stop-sample.txt を複製して使う。
 #BookStopFile   book-stop.txt
+# ★ 投了タイミング（既定は無効）。resign-sample.txt を複製して使い、その中の Enabled を 1 にする。
+#ResignFile     resign.txt
 
 # --- 定跡離脱・depth0候補を BookMiner GUI へ送る（任意。BookMiner本体は同梱しない） ---
 # ★ 0なら送らない。1にするときは bookminer-remote-sample.json を

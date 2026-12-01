@@ -157,6 +157,29 @@ def bishop_unpromoted_moves(board, legal: set[str]) -> frozenset[str]:
     return frozenset(out)
 
 
+#: 持ち駒が角1枚だけ (歩香桂銀金角飛の順)
+_BISHOP_ONLY_HAND = [0, 0, 0, 0, 0, 1, 0]
+#: (突く手, 自分の歩のマス, 相手の歩のマス)。マスは (筋-1)*9 + (段-1)。
+_EDGE_PUSHES = (("1g1f", 6, 2), ("9g9f", 78, 74))
+
+
+def edge_pawn_pushes(board) -> frozenset[str]:
+    """角換わりの先手番で、自分から突く端歩の手 (USI)。BookEdgePawnLast 用。
+
+    条件: 手番が先手、持ち駒が先手・後手とも角1枚だけ。
+    対象: 後手の歩が1三にいるときの▲1六歩、9三にいるときの▲9六歩。
+    後手が先に△1四歩・△9四歩と突いているなら「受ける手」なので含まない。
+    """
+    if board.turn != cshogi.BLACK:
+        return frozenset()
+    black_hand, white_hand = board.pieces_in_hand
+    if list(black_hand) != _BISHOP_ONLY_HAND or list(white_hand) != _BISHOP_ONLY_HAND:
+        return frozenset()
+    pieces = board.pieces
+    return frozenset(usi for usi, own, theirs in _EDGE_PUSHES
+                     if pieces[own] == cshogi.BPAWN and pieces[theirs] == cshogi.WPAWN)
+
+
 def read_ignore_patterns(path: str) -> tuple[str, ...]:
     """BookIgnoreFile を読む。1行1つのファイル名glob、#以降はコメント。
 
@@ -318,6 +341,7 @@ class BookRepository:
               rng: random.Random | None = None,
               trace: Callable[[str], None] | None = None,
               depth_bonus: float = 0,
+              edge_pawn_last: bool = False,
               ) -> tuple[BookHit | None, dict[str, str]]:
         """現局面の採用手を探す。(BookHit または None, ファイル別miss内訳)。
 
@@ -329,6 +353,7 @@ class BookRepository:
         full_sfen = board.sfen()
         legal = {cshogi.move_to_usi(m) for m in board.legal_moves}
         unpromoted = bishop_unpromoted_moves(board, legal)
+        deferred = edge_pawn_pushes(board) if edge_pawn_last else frozenset()
         rng = rng or random.Random()
         misses: dict[str, str] = {}
 
@@ -352,7 +377,8 @@ class BookRepository:
             try:
                 result = self._probe_one(probe, info, target, full_sfen,
                                          legal, min_depth, tie_breaker, rng,
-                                         trace, depth_bonus, unpromoted)
+                                         trace, depth_bonus, unpromoted,
+                                         deferred)
             except UnsortedBookError as e:
                 self._unsorted.add(info.path)
                 misses[info.name] = MISS_UNSORTED
@@ -381,12 +407,13 @@ class BookRepository:
                    full_sfen: str, legal: set[str], min_depth: int,
                    tie_breaker, rng: random.Random,
                    trace: Callable[[str], None] | None, depth_bonus: float = 0,
-                   unpromoted: frozenset[str] = frozenset()):
+                   unpromoted: frozenset[str] = frozenset(),
+                   deferred: frozenset[str] = frozenset()):
         """1ファイルの照会。BookHit か miss理由 (str) を返す (§5.2-5.3)。"""
         raw_direct = self._probe_checked(probe, target)
         survivors, reason_direct = (
             self._survivors(raw_direct, False, legal, min_depth, info.name, depth_bonus,
-                            unpromoted)
+                            unpromoted, deferred)
             if raw_direct is not None else ([], None))
         flipped = False
         if trace and raw_direct is not None:
@@ -411,7 +438,7 @@ class BookRepository:
             if raw_flip is not None:
                 survivors, reason_flip = self._survivors(
                     raw_flip, True, legal, min_depth, info.name, depth_bonus,
-                    unpromoted)
+                    unpromoted, deferred)
                 flipped = bool(survivors)
                 if trace:
                     trace(f"{info.name}: flipヒット {len(raw_flip)}手 → "
@@ -453,7 +480,8 @@ class BookRepository:
 
     def _survivors(self, raw_moves, flip: bool, legal: set[str],
                    min_depth: int, name: str, depth_bonus: float = 0,
-                   unpromoted: frozenset[str] = frozenset()
+                   unpromoted: frozenset[str] = frozenset(),
+                   deferred: frozenset[str] = frozenset()
                    ) -> tuple[list[Candidate], str | None]:
         """§5.3 のフィルタ。(生き残り, 空のときの理由)。
 
@@ -464,6 +492,8 @@ class BookRepository:
         3. 選択用スコア最大の集合を取り、depth < min_depth を除く。
            元の最善valueが負なら value + depth_bonus * depth、それ以外はvalue。
            「depthが足りないのでvalue 2番手を指す」ことはしない (§5.3)。
+        3'. 残った同率最善の中に deferred (自分から突く端歩。BookEdgePawnLast) 以外の手が
+            あれば、deferred を外す。端歩しか無ければそのまま (最終手段)。count・deep より先。
         """
         if not raw_moves:
             return [], MISS_NO_MOVES
@@ -503,6 +533,13 @@ class BookRepository:
         deep_enough = [c for c in best if c.depth >= min_depth]
         if not deep_enough:
             return [], MISS_DEPTH_GATE
+        if deferred:
+            others = [c for c in deep_enough if c.usi not in deferred]
+            if others and len(others) < len(deep_enough):
+                held = " ".join(c.usi for c in deep_enough if c.usi in deferred)
+                self.log(f"[Book] {name}: 端歩を後回し: {held} を除外 "
+                         f"(残り {len(others)} 手)")
+                deep_enough = others
         # value が同じなら**採用回数の多い手**を採る (makebook 系の補強回数)。
         # value は評価値として正しく保ちたいので、補強の強さは count で見る。
         # 4列の定跡 (peta 等) は count=1 に揃うので、この段は素通りする。
