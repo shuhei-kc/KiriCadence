@@ -190,6 +190,8 @@ class Wrapper:
         for line in lines:
             if line.startswith("bestmove "):
                 self._live(self.live_position.bestmove, line)
+            elif line.startswith("info "):
+                self._live(self.live_position.observe, line)
 
     def _live(self, fn, *args) -> None:
         """観戦用の書き出し (live_position.py)。対局を止めないよう例外は握る。"""

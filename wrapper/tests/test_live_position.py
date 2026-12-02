@@ -106,6 +106,78 @@ class LivePositionTests(unittest.TestCase):
         self.live.bestmove('bestmove 2f2e')                  # 開放後は最新の局面が書ける
         self.assertEqual(self.read(), POS + ' 2g2f 8c8d 2f2e')
 
+    # -- 自分が指した手の評価値・読み筋 (notes) -------------------------------
+
+    def notes(self):
+        self.assertTrue(self.live.flush())
+        return json.loads(self.path.read_text(encoding='utf-8')).get('notes')
+
+    def test_last_info_of_the_search_is_attached_to_the_move(self):
+        self.live.set_position(POS)
+        self.live.go(GAME_GO, 'g1')
+        self.assertIsNone(self.notes())                      # 指す前は何も無い
+        self.live.observe('info depth 10 score cp 30 pv 2g2f 8c8d')
+        self.live.observe('info depth 12 seldepth 20 score cp 55 nodes 100 pv 2g2f 8c8d 2f2e')
+        self.live.observe('info depth 12 multipv 2 score cp -9 pv 6i7h 8c8d')   # 2 位の候補は使わない
+        self.live.observe('info string hello score cp 999 pv 1g1f')             # 文字の行は使わない
+        self.live.observe('info nodes 200 nps 10 hashfull 3')                   # 読み筋の無い行は消さない
+        self.live.bestmove('bestmove 2g2f ponder 8c8d')
+        self.assertEqual(self.read(), POS + ' 2g2f')
+        self.assertEqual(self.notes(), {'3': {'score': 'cp 55', 'pv': '2g2f 8c8d 2f2e'}})
+
+    def test_notes_accumulate_per_game_and_do_not_leak_between_moves(self):
+        self.live.set_position(POS)
+        self.live.go(GAME_GO, 'g1')
+        self.live.observe('info score mate 5 pv 2g2f 8c8d')
+        self.live.bestmove('bestmove 2g2f')
+        self.live.set_position(POS + ' 2g2f 8c8d')
+        self.live.go(GAME_GO, 'g1')
+        self.assertEqual(self.notes(), {'3': {'score': 'mate 5', 'pv': '2g2f 8c8d'}})   # 相手の手のあとも残る
+        self.live.bestmove('bestmove 2f2e')                  # info が 1 行も無い手には付けない (前の手のものを使わない)
+        self.assertEqual(self.notes(), {'3': {'score': 'mate 5', 'pv': '2g2f 8c8d'}})
+        self.live.newgame('g2')
+        self.live.set_position('position startpos')
+        self.live.go(GAME_GO, 'g2')
+        self.assertIsNone(self.notes())                      # 新しい対局には持ち越さない
+        self.live.observe('info multipv 1 score cp 42 depth 3 pv 7g7f')
+        self.live.bestmove('bestmove 7g7f')
+        self.assertEqual(self.notes(), {'1': {'score': 'cp 42', 'pv': '7g7f'}})
+
+    def test_ponder_info_is_used_only_after_ponderhit(self):
+        self.live.set_position(POS + ' 2g2f 8c8d')
+        self.live.go(GAME_GO + ['ponder'], 'g1')
+        self.live.observe('info score cp 70 pv 2f2e 8d8e')
+        self.live.bestmove('bestmove 2f2e')                  # 外れて止めた探索の残骸
+        self.assertIsNone(self.read())
+        self.live.set_position(POS + ' 2g2f 4c4d')
+        self.live.go(GAME_GO + ['ponder'], 'g1')             # 新しい go で前の読み筋は捨てる
+        self.live.ponderhit()
+        self.live.bestmove('bestmove 2f2e')
+        self.assertIsNone(self.notes())
+        self.live.set_position(POS + ' 2g2f 4c4d 2f2e 8c8d')
+        self.live.go(GAME_GO + ['ponder'], 'g1')
+        self.live.observe('info score cp 80 pv 2e2d 2c2d')
+        self.live.ponderhit()
+        self.live.observe('info score cp 90 pv 2e2d 2c2d 2h2d')
+        self.live.bestmove('bestmove 2e2d')
+        self.assertEqual(self.notes(), {'7': {'score': 'cp 90', 'pv': '2e2d 2c2d 2h2d'}})
+
+    def test_analysis_and_odd_lines_leave_no_notes(self):
+        self.live.set_position(POS)
+        self.live.go(['go', 'infinite'], 'g1')
+        self.live.observe('info score cp 10 pv 2g2f')
+        self.live.bestmove('bestmove 2g2f')
+        self.assertIsNone(self.read())
+        self.live.go(GAME_GO, 'g1')
+        for line in ('info', 'info pv', 'info score', 'info score cp', 'info pv resign', 'info score lowerbound pv',
+                     'info pv 2g2f string Book_History_Return book=x', 'info pv ' + ' '.join(['5i5h', '5h5i'] * 40)):
+            self.live.observe(line)
+        self.live.bestmove('bestmove 2g2f')
+        notes = self.notes()
+        self.assertEqual(list(notes), ['3'])
+        self.assertEqual(len(notes['3']['pv'].split()), live_position.PV_MAX)   # 長い読み筋は切る
+        self.assertNotIn('score', notes['3'])
+
 
 if __name__ == '__main__':
     unittest.main()

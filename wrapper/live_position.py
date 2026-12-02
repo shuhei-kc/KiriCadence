@@ -11,6 +11,9 @@
   ponder の探索の bestmove (外れて止めた探索の残骸を含む) も、ponderhit の後でなければ書かない。
 - **検討 (go infinite / go mate / 時計の無い go) は対局ではないので、何も書かない。**
   止めたときに返る bestmove も「指した手」ではないので書かない。
+- 自分が指した手には、その手を決めた探索の最後の評価値と読み筋を添える (notes。手数 → {score, pv})。
+  GUI へ返した info 行 (エンジンのものも、定跡で指したときのものも) から拾う。評価値は指した側から見た値で、
+  読み筋は USI のまま (先頭はふつう指した手)。対局の最初から覚えておき、毎回まとめて書く。
 - 書き込みは別スレッドで行う (USI の応答を待たせない)。一時ファイル + os.replace で置き換える
   (読む側が書きかけを読まない)。読む側がちょうど開いていると置き換えが拒否されるので、
   少し待ってやり直す。その間に新しい局面が来たら、古いほうは捨てて新しいほうを書く。
@@ -20,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 
@@ -28,6 +32,9 @@ RETRY_INTERVAL = 0.05
 RETRY_COUNT = 60
 #: 対局の go に付く時計の指定 (main.py の「対局の go」の見分けと同じ)
 CLOCK_TOKENS = ("btime", "wtime", "byoyomi", "movetime")
+#: 読み筋として覚える手の形と、覚える手数の上限
+USI_MOVE = re.compile(r"[1-9][a-i][1-9][a-i]\+?|[PLNSGBR]\*[1-9][a-i]")
+PV_MAX = 40
 
 
 class LivePosition:
@@ -38,6 +45,8 @@ class LivePosition:
         self.pondering = False   # go ponder 中で、まだ ponderhit していない
         self.game_go = False     # 最後の go が対局の go (検討ではない) か
         self.game_id = ""
+        self._info: dict | None = None        # いまの探索の最新の評価値・読み筋
+        self._notes: dict[str, dict] = {}     # この対局で自分が指した手の評価値・読み筋 (手数 → {score, pv})
         self._failed = False
         self._pending: dict | None = None
         self._wake = threading.Condition()
@@ -48,12 +57,17 @@ class LivePosition:
         self.position = ""
         self.pondering = False
         self.game_go = False
+        self._info = None
+        self._notes = {}
 
     def set_position(self, line: str) -> None:
         self.position = " ".join(line.split())
 
     def go(self, parts: list[str], game_id: str) -> None:
+        if game_id != self.game_id:
+            self._notes = {}
         self.game_id = game_id
+        self._info = None                # 前の探索の読み筋を、次の手に付けない
         args = parts[1:]
         self.game_go = (not any(tok in ("infinite", "mate") for tok in args)
                         and any(tok in CLOCK_TOKENS for tok in args))
@@ -61,6 +75,35 @@ class LivePosition:
         if not self.game_go or self.pondering:
             return
         self._publish(self.position)
+
+    def observe(self, line: str) -> None:
+        """GUI へ返す info 行から、いまの探索の最新の評価値と読み筋 (multipv 1) を覚える。"""
+        if " pv " not in line and " score " not in line:
+            return
+        parts = line.split()
+        if len(parts) < 2 or parts[0] != "info" or parts[1] == "string":
+            return
+        if "multipv" in parts:
+            i = parts.index("multipv")
+            if i + 1 < len(parts) and parts[i + 1] != "1":
+                return
+        note: dict = {}
+        if "score" in parts:
+            i = parts.index("score")
+            if i + 2 < len(parts) and parts[i + 1] in ("cp", "mate"):
+                note["score"] = f"{parts[i + 1]} {parts[i + 2]}"
+        if "pv" in parts:
+            pv = []
+            for tok in parts[parts.index("pv") + 1:]:
+                if not USI_MOVE.fullmatch(tok):
+                    break
+                pv.append(tok)
+                if len(pv) >= PV_MAX:
+                    break
+            if pv:
+                note["pv"] = " ".join(pv)
+        if note:
+            self._info = note
 
     def ponderhit(self) -> None:
         if self.game_go and self.pondering:
@@ -75,7 +118,12 @@ class LivePosition:
         if move in ("resign", "win", "(none)"):
             return
         base = self.position
-        self._publish(base + (" " if " moves" in base else " moves ") + move)
+        after = base + (" " if " moves" in base else " moves ") + move
+        if self._info:
+            words = after.split()
+            self._notes[str(len(words) - words.index("moves") - 1)] = self._info
+            self._info = None
+        self._publish(after)
 
     # -- 書き込み (別スレッド) ---------------------------------------------------
 
@@ -83,6 +131,8 @@ class LivePosition:
         if not self.path or not position.startswith("position "):
             return
         record = {"ts": time.time(), "game_id": self.game_id, "position": position}
+        if self._notes:
+            record["notes"] = dict(self._notes)
         with self._wake:
             self._pending = record          # まだ書けていない古い局面は捨てる
             if self._thread is None:
