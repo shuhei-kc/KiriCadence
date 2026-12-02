@@ -14,6 +14,8 @@
 - 自分が指した手には、その手を決めた探索の最後の評価値と読み筋を添える (notes。手数 → {score, pv})。
   GUI へ返した info 行 (エンジンのものも、定跡で指したときのものも) から拾う。評価値は指した側から見た値で、
   読み筋は USI のまま (先頭はふつう指した手)。対局の最初から覚えておき、毎回まとめて書く。
+  last_cp は、その探索で最後に出た cp の評価値 (詰みを読み切ると score は mate になるが、これは残る。
+  ShogiHome が floodgate へ送る評価値と同じもの。cp が 1 回も出なければ無い)。
 - 書き込みは別スレッドで行う (USI の応答を待たせない)。一時ファイル + os.replace で置き換える
   (読む側が書きかけを読まない)。読む側がちょうど開いていると置き換えが拒否されるので、
   少し待ってやり直す。その間に新しい局面が来たら、古いほうは捨てて新しいほうを書く。
@@ -87,21 +89,28 @@ class LivePosition:
             i = parts.index("multipv")
             if i + 1 < len(parts) and parts[i + 1] != "1":
                 return
-        note: dict = {}
+        # 行に無い項目は、同じ探索の前の行のものを持ち越す (ShogiHome が floodgate へ送るコメントと同じ作り)
+        note: dict = dict(self._info) if self._info else {}
         if "score" in parts:
             i = parts.index("score")
             if i + 2 < len(parts) and parts[i + 1] in ("cp", "mate"):
                 note["score"] = f"{parts[i + 1]} {parts[i + 2]}"
+                if parts[i + 1] == "cp" and re.fullmatch(r"-?\d+", parts[i + 2]):
+                    note["last_cp"] = parts[i + 2]      # 詰みを読み切ったあとも残る
+        pv = []
         if "pv" in parts:
-            pv = []
             for tok in parts[parts.index("pv") + 1:]:
                 if not USI_MOVE.fullmatch(tok):
                     break
                 pv.append(tok)
                 if len(pv) >= PV_MAX:
                     break
-            if pv:
-                note["pv"] = " ".join(pv)
+        elif "currmove" in parts:
+            i = parts.index("currmove")
+            if i + 1 < len(parts) and USI_MOVE.fullmatch(parts[i + 1]):
+                pv.append(parts[i + 1])
+        if pv:
+            note["pv"] = " ".join(pv)
         if note:
             self._info = note
 

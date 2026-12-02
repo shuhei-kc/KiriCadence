@@ -123,7 +123,7 @@ class LivePositionTests(unittest.TestCase):
         self.live.observe('info nodes 200 nps 10 hashfull 3')                   # 読み筋の無い行は消さない
         self.live.bestmove('bestmove 2g2f ponder 8c8d')
         self.assertEqual(self.read(), POS + ' 2g2f')
-        self.assertEqual(self.notes(), {'3': {'score': 'cp 55', 'pv': '2g2f 8c8d 2f2e'}})
+        self.assertEqual(self.notes(), {'3': {'score': 'cp 55', 'last_cp': '55', 'pv': '2g2f 8c8d 2f2e'}})
 
     def test_notes_accumulate_per_game_and_do_not_leak_between_moves(self):
         self.live.set_position(POS)
@@ -141,7 +141,7 @@ class LivePositionTests(unittest.TestCase):
         self.assertIsNone(self.notes())                      # 新しい対局には持ち越さない
         self.live.observe('info multipv 1 score cp 42 depth 3 pv 7g7f')
         self.live.bestmove('bestmove 7g7f')
-        self.assertEqual(self.notes(), {'1': {'score': 'cp 42', 'pv': '7g7f'}})
+        self.assertEqual(self.notes(), {'1': {'score': 'cp 42', 'last_cp': '42', 'pv': '7g7f'}})
 
     def test_ponder_info_is_used_only_after_ponderhit(self):
         self.live.set_position(POS + ' 2g2f 8c8d')
@@ -160,7 +160,22 @@ class LivePositionTests(unittest.TestCase):
         self.live.ponderhit()
         self.live.observe('info score cp 90 pv 2e2d 2c2d 2h2d')
         self.live.bestmove('bestmove 2e2d')
-        self.assertEqual(self.notes(), {'7': {'score': 'cp 90', 'pv': '2e2d 2c2d 2h2d'}})
+        self.assertEqual(self.notes(), {'7': {'score': 'cp 90', 'last_cp': '90', 'pv': '2e2d 2c2d 2h2d'}})
+
+    def test_fields_missing_from_a_line_are_carried_within_the_search(self):
+        # 詰みを読み切った行に cp は無い: 直前の cp を last_cp に残す (ShogiHome が floodgate へ送る値と同じ)
+        self.live.set_position(POS)
+        self.live.go(GAME_GO, 'g1')
+        self.live.observe('info depth 8 score cp 3070 pv 2g2f 8c8d')
+        self.live.observe('info depth 9 score mate 7 pv 2g2f 8c8d 2f2e')
+        self.live.observe('info depth 10 score mate 7')              # 読み筋の無い行: 前の読み筋を持ち越す
+        self.live.bestmove('bestmove 2g2f')
+        self.assertEqual(self.notes(), {'3': {'score': 'mate 7', 'last_cp': '3070', 'pv': '2g2f 8c8d 2f2e'}})
+        self.live.set_position(POS + ' 2g2f 8c8d')
+        self.live.go(GAME_GO, 'g1')                                  # 次の探索には持ち越さない
+        self.live.observe('info score mate 5 currmove 2f2e')         # pv が無ければ currmove
+        self.live.bestmove('bestmove 2f2e')
+        self.assertEqual(self.notes()['5'], {'score': 'mate 5', 'pv': '2f2e'})
 
     def test_analysis_and_odd_lines_leave_no_notes(self):
         self.live.set_position(POS)
