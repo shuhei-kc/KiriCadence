@@ -34,6 +34,7 @@ DEFAULTS = {
     # 自分から突く端歩 (後手の歩が1三のときの▲1六歩、9三のときの▲9六歩) 以外の手があれば
     # そちらを優先する。既定は 0 (無効)。
     "BookEdgePawnLast": "0",
+    "BookDepthTie": "0",
     "BookMinerLive": "0",
     "BookMinerWork": "YOSC/runtime/gui",
     "BookMinerRemoteConfig": "",
@@ -66,7 +67,7 @@ REMOVED_KEYS = {
 }
 
 #: usinewgame ごとに再読込するキー (それ以外は起動時のみ)
-RELOADABLE_KEYS = ("BookDir", "BookMinDepth", "TieBreak", "BookDepthBonus", "BookPVMaxPly", "BookEdgePawnLast", "BookMinerLive", "BookMinerWork", "BookMinerRemoteConfig", "BookIgnoreFile", "BookSideFile", "BookStopFile", "ResignFile")
+RELOADABLE_KEYS = ("BookDir", "BookMinDepth", "TieBreak", "BookDepthBonus", "BookPVMaxPly", "BookEdgePawnLast", "BookDepthTie", "BookMinerLive", "BookMinerWork", "BookMinerRemoteConfig", "BookIgnoreFile", "BookSideFile", "BookStopFile", "ResignFile")
 
 
 class ConfigError(Exception):
@@ -96,6 +97,7 @@ class Config:
     book_stop_file: str = ""
     resign_file: str = ""
     book_edge_pawn_last: bool = False
+    book_depth_tie: bool = False
 
 
 def parse_option_text(text: str) -> tuple[dict[str, str], list[str]]:
@@ -253,6 +255,7 @@ def load_config(path: str | None = None) -> tuple[Config, list[str]]:
         book_stop_file=_resolve(base_dir, values['BookStopFile']),
         resign_file=_resolve(base_dir, values['ResignFile']),
         book_edge_pawn_last=_validate_flag('BookEdgePawnLast', values['BookEdgePawnLast']),
+        book_depth_tie=_validate_flag('BookDepthTie', values['BookDepthTie']),
     )
     return config, warnings
 
@@ -314,6 +317,12 @@ def reload_book_settings(config: Config) -> tuple[Config, list[str]]:
                 'BookEdgePawnLast', raw['BookEdgePawnLast']))
         except ConfigError as e:
             warnings.append(f'{e} (前の値 {int(config.book_edge_pawn_last)} を維持)')
+    if "BookDepthTie" in raw:
+        try:
+            updated = replace(updated, book_depth_tie=_validate_flag(
+                'BookDepthTie', raw['BookDepthTie']))
+        except ConfigError as e:
+            warnings.append(f'{e} (前の値 {int(config.book_depth_tie)} を維持)')
     if "BookPVMaxPly" in raw:
         try:
             updated = replace(updated, book_pv_max_ply=_validate_book_pv_max_ply(raw['BookPVMaxPly']))

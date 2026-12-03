@@ -24,6 +24,9 @@ BookPVMaxPly   8
 # ★ 1 なら、角換わり（持ち駒が互いに角1枚だけ）の先手番で、同率最善の中に自分から突く端歩
 #    （後手の歩が1三のときの▲1六歩、9三のときの▲9六歩）以外の手があればそちらを優先する。
 BookEdgePawnLast 0
+# ★ 1 なら、元の最善 value が負の局面で、ペタショック化が depth の違いで 1 引いただけの手
+#    （指した先の相手の最善応手で判定）も同率最善として、タイブレークに渡す。
+BookDepthTie 0
 # ★ 照会しないファイル（ファイル名glob）。book-ignore-sample.txt を複製して使う。
 #BookIgnoreFile book-ignore.txt
 # ★ ファイル名の手番(b/w/x)を、この設定を使う環境だけ読み替える。book-side-sample.txt を複製して使う。

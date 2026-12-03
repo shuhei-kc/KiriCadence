@@ -104,7 +104,8 @@ def run_probe(config, position_arg, sfen_arg) -> int:
                              random.Random(0),
                              trace=lambda m: print(f"  {m}"),
                              depth_bonus=config.book_depth_bonus,
-                             edge_pawn_last=config.book_edge_pawn_last)
+                             edge_pawn_last=config.book_edge_pawn_last,
+                             depth_tie=config.book_depth_tie)
     for name, reason in misses.items():
         print(f"  {name}: ミス ({reason})")
     if hit is None:

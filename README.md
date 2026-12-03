@@ -50,7 +50,7 @@ KiriCadence/
 | ある局面に到達した対局では定跡を使わない | `book-stop.txt`（`<b/w/x> position …`）。`BookStopFile` で指す |
 | 投了タイミングの有効・無効、各条件、数値 | `resign.txt`（`名前 値`）。`ResignFile` で指す |
 | 採掘への送信を止める | `config.txt` の `BookMinerLive 0` |
-| 採用ロジックの値 | `config.txt` の `BookMinDepth` / `TieBreak` / `BookDepthBonus` / `BookPVMaxPly` / `BookEdgePawnLast` |
+| 採用ロジックの値 | `config.txt` の `BookMinDepth` / `TieBreak` / `BookDepthBonus` / `BookPVMaxPly` / `BookEdgePawnLast` / `BookDepthTie` |
 
 ## エンジンの設定
 
@@ -183,6 +183,14 @@ BookMiner GUI を動かしているPC自身のための経路。
   対象は、後手の歩が1三にいるときの▲1六歩と、9三にいるときの▲9六歩。後手が先に△1四歩・△9四歩と
   突いているなら受ける手なので対象外。value が違う手には何もしない。depth の足切りの後、
   採用回数・deep 系タイブレークの前に働く。定跡の読み筋の表示と、タイブレークが比べる先の応手は変えない。
+- **depth差の同値を最善扱い** (`BookDepthTie 1`。既定は 0 = 無効): 元の最善 value が負の局面で、
+  選ばれた手と「本当の value が同じ」手を同率最善に加え、タイブレーク (deep2 など) に渡す。
+  ペタショック化は value を末端まで正確に伝えたうえで、書き出すときだけ「最善と同じ value だが
+  depth が違う手」を 1 引く。そこで定跡上の最善が v のとき、value が v-1 の手を指した先を同じ定跡
+  ファイルで引き、相手の最善応手が -v ならその手は本当は v と数える。指した先が定跡に無い手と、
+  depth が最善手と同じなのに 1 引かれている手（同値として残すと循環する局面のもの）は戻さない。
+  加えた手の間では `BookDepthBonus` の depth 加点は使わない。depth の足切りより前に働く。
+  加えたときは wrapper.log に `depth差の同値を最善扱い` と出る。
 - **投了タイミング** (`ResignFile`。既定は無効): 設定ファイルで `Enabled 1` にすると、エンジンの bestmove を
   条件がそろった手番だけ `bestmove resign` に差し替える。指し手の選び方は変えない。
   定跡手・検討（go infinite / go mate / 時計の無い go）・ponder 中は対象外。

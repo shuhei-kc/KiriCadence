@@ -269,6 +269,34 @@ def scan_book_dir(book_dir: str, log, warned: set[str],
     return sorted(infos, key=order_key)
 
 
+def _true_ties(cands: list[Candidate], best: list[Candidate],
+               reply_best: Callable[[str], int | None]) -> list[Candidate]:
+    """best (選択用スコア最大の手) と「本当の value が同じ」手を、記載順で返す。BookDepthTie 用。
+
+    ペタショック化は value を末端まで正確に伝えたうえで、書き出すときだけ「最善と同じ
+    value だが depth が違う手」の value を 1 引く。だから定跡上の最善を v とすると、
+    value が v-1 の手は「本当は v」か「本当に v-1」のどちらかで、その手を指した先の
+    相手の最善応手が -v なら前者。これだけを v に戻して数える。
+
+    - 指した先が定跡に無い手 (末端) は判定できないので戻さない。
+    - depth が最善手と同じなのに 1 引かれている手は戻さない (ペタショック化が、同値として
+      残すと循環すると判断した局面のもの)。
+    """
+    top = max(c.value for c in cands)
+    top_depths = {c.depth for c in cands if c.value == top}
+    restored: dict[str, bool] = {}
+
+    def true_value(c: Candidate) -> int:
+        if c.value != top - 1 or c.depth in top_depths:
+            return c.value
+        if c.usi not in restored:
+            restored[c.usi] = reply_best(c.usi) == -top
+        return top if restored[c.usi] else c.value
+
+    targets = {true_value(c) for c in best}
+    return [c for c in cands if c in best or true_value(c) in targets]
+
+
 class BookRepository:
     """優先定跡の照会窓口。ファイル一覧は refresh() (usinewgame) で更新。"""
 
@@ -342,6 +370,7 @@ class BookRepository:
               trace: Callable[[str], None] | None = None,
               depth_bonus: float = 0,
               edge_pawn_last: bool = False,
+              depth_tie: bool = False,
               ) -> tuple[BookHit | None, dict[str, str]]:
         """現局面の採用手を探す。(BookHit または None, ファイル別miss内訳)。
 
@@ -378,7 +407,7 @@ class BookRepository:
                 result = self._probe_one(probe, info, target, full_sfen,
                                          legal, min_depth, tie_breaker, rng,
                                          trace, depth_bonus, unpromoted,
-                                         deferred)
+                                         deferred, depth_tie)
             except UnsortedBookError as e:
                 self._unsorted.add(info.path)
                 misses[info.name] = MISS_UNSORTED
@@ -408,12 +437,14 @@ class BookRepository:
                    tie_breaker, rng: random.Random,
                    trace: Callable[[str], None] | None, depth_bonus: float = 0,
                    unpromoted: frozenset[str] = frozenset(),
-                   deferred: frozenset[str] = frozenset()):
+                   deferred: frozenset[str] = frozenset(),
+                   depth_tie: bool = False):
         """1ファイルの照会。BookHit か miss理由 (str) を返す (§5.2-5.3)。"""
+        reply_best = (self._reply_best(probe, full_sfen) if depth_tie else None)
         raw_direct = self._probe_checked(probe, target)
         survivors, reason_direct = (
             self._survivors(raw_direct, False, legal, min_depth, info.name, depth_bonus,
-                            unpromoted, deferred)
+                            unpromoted, deferred, reply_best)
             if raw_direct is not None else ([], None))
         flipped = False
         if trace and raw_direct is not None:
@@ -438,7 +469,7 @@ class BookRepository:
             if raw_flip is not None:
                 survivors, reason_flip = self._survivors(
                     raw_flip, True, legal, min_depth, info.name, depth_bonus,
-                    unpromoted, deferred)
+                    unpromoted, deferred, reply_best)
                 flipped = bool(survivors)
                 if trace:
                     trace(f"{info.name}: flipヒット {len(raw_flip)}手 → "
@@ -481,7 +512,8 @@ class BookRepository:
     def _survivors(self, raw_moves, flip: bool, legal: set[str],
                    min_depth: int, name: str, depth_bonus: float = 0,
                    unpromoted: frozenset[str] = frozenset(),
-                   deferred: frozenset[str] = frozenset()
+                   deferred: frozenset[str] = frozenset(),
+                   reply_best: Callable[[str], int | None] | None = None
                    ) -> tuple[list[Candidate], str | None]:
         """§5.3 のフィルタ。(生き残り, 空のときの理由)。
 
@@ -492,6 +524,8 @@ class BookRepository:
         3. 選択用スコア最大の集合を取り、depth < min_depth を除く。
            元の最善valueが負なら value + depth_bonus * depth、それ以外はvalue。
            「depthが足りないのでvalue 2番手を指す」ことはしない (§5.3)。
+        3a. reply_best があり (BookDepthTie)、元の最善valueが負なら、3 で選ばれた手と
+            「本当の value が同じ」手を同率最善に加える (_true_ties)。depth の足切りより先。
         3'. 残った同率最善の中に deferred (自分から突く端歩。BookEdgePawnLast) 以外の手が
             あれば、deferred を外す。端歩しか無ければそのまま (最終手段)。count・deep より先。
         """
@@ -530,6 +564,14 @@ class BookRepository:
         scores = selection_scores(legal_cands, depth_bonus)
         best_score = max(scores)
         best = [c for c, score in zip(legal_cands, scores) if score == best_score]
+        if reply_best is not None and max(c.value for c in legal_cands) < 0:
+            ties = _true_ties(legal_cands, best, reply_best)
+            if len(ties) > len(best):
+                added = " ".join(f"{c.usi}({c.value},d{c.depth})"
+                                 for c in ties if c not in best)
+                self.log(f"[Book] {name}: depth差の同値を最善扱い: {added} を追加 "
+                         f"(計 {len(ties)} 手)")
+                best = ties
         deep_enough = [c for c in best if c.depth >= min_depth]
         if not deep_enough:
             return [], MISS_DEPTH_GATE
@@ -558,6 +600,21 @@ class BookRepository:
                 raise UnsortedBookError(
                     f"offset {p1}: {k1!r} > offset {p2}: {k2!r}")
         return result
+
+    def _reply_best(self, probe, full_sfen: str) -> Callable[[str], int | None]:
+        """BookDepthTie 用: 手 (USI) を指した先の、相手の最善応手の value。引けなければ None。
+
+        同じ定跡ファイルから引く (flip込み)。値は相手から見た値。
+        """
+        replies = self._reply_prober(probe)
+        ctx = ProbeContext(full_sfen, replies, random.Random(0))
+
+        def reply_best(usi: str) -> int | None:
+            key = ctx.child_sfen_main(usi)
+            found = replies(key) if key is not None else []
+            return max(c.value for c in found) if found else None
+
+        return reply_best
 
     def _reply_prober(self, probe) -> Callable[[str], list[Candidate]]:
         """deep タイブレーク用: 同一ファイルへの応手照会 (flip込み・キャッシュ付き)。
