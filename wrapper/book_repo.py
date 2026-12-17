@@ -161,6 +161,7 @@ def bishop_unpromoted_moves(board, legal: set[str]) -> frozenset[str]:
 _BISHOP_ONLY_HAND = [0, 0, 0, 0, 0, 1, 0]
 #: (突く手, 自分の歩のマス, 相手の歩のマス)。マスは (筋-1)*9 + (段-1)。
 _EDGE_PUSHES = (("1g1f", 6, 2), ("9g9f", 78, 74))
+_SQ_43, _SQ_44 = 29, 30
 
 
 def edge_pawn_pushes(board) -> frozenset[str]:
@@ -178,6 +179,23 @@ def edge_pawn_pushes(board) -> frozenset[str]:
     pieces = board.pieces
     return frozenset(usi for usi, own, theirs in _EDGE_PUSHES
                      if pieces[own] == cshogi.BPAWN and pieces[theirs] == cshogi.WPAWN)
+
+
+def pawn_44_push(board) -> frozenset[str]:
+    """角換わりの後手番で、△4四歩と突く手 (USI)。BookPawn44Last 用。
+
+    条件: 手番が後手、持ち駒が先手・後手とも角1枚だけ。
+    対象: 4三の歩を、空いている4四へ突く手。4四の駒を取る△同歩は含まない。
+    """
+    if board.turn != cshogi.WHITE:
+        return frozenset()
+    black_hand, white_hand = board.pieces_in_hand
+    if list(black_hand) != _BISHOP_ONLY_HAND or list(white_hand) != _BISHOP_ONLY_HAND:
+        return frozenset()
+    pieces = board.pieces
+    if pieces[_SQ_43] == cshogi.WPAWN and pieces[_SQ_44] == cshogi.NONE:
+        return frozenset({"4c4d"})
+    return frozenset()
 
 
 def read_ignore_patterns(path: str) -> tuple[str, ...]:
@@ -371,6 +389,7 @@ class BookRepository:
               depth_bonus: float = 0,
               edge_pawn_last: bool = False,
               depth_tie: bool = False,
+              pawn_44_last: bool = False,
               ) -> tuple[BookHit | None, dict[str, str]]:
         """現局面の採用手を探す。(BookHit または None, ファイル別miss内訳)。
 
@@ -382,7 +401,10 @@ class BookRepository:
         full_sfen = board.sfen()
         legal = {cshogi.move_to_usi(m) for m in board.legal_moves}
         unpromoted = bishop_unpromoted_moves(board, legal)
+        # 端歩は先手番、△4四歩は後手番だけなので、両方が同時に入ることはない
         deferred = edge_pawn_pushes(board) if edge_pawn_last else frozenset()
+        if pawn_44_last:
+            deferred |= pawn_44_push(board)
         rng = rng or random.Random()
         misses: dict[str, str] = {}
 
@@ -526,8 +548,8 @@ class BookRepository:
            「depthが足りないのでvalue 2番手を指す」ことはしない (§5.3)。
         3a. reply_best があり (BookDepthTie)、元の最善valueが負なら、3 で選ばれた手と
             「本当の value が同じ」手を同率最善に加える (_true_ties)。depth の足切りより先。
-        3'. 残った同率最善の中に deferred (自分から突く端歩。BookEdgePawnLast) 以外の手が
-            あれば、deferred を外す。端歩しか無ければそのまま (最終手段)。count・deep より先。
+        3'. 残った同率最善の中に deferred (先手の自分から突く端歩 = BookEdgePawnLast、
+            後手の△4四歩 = BookPawn44Last) 以外の手があれば、deferred を外す。それしか無ければそのまま (最終手段)。count・deep より先。
         """
         if not raw_moves:
             return [], MISS_NO_MOVES
@@ -579,7 +601,8 @@ class BookRepository:
             others = [c for c in deep_enough if c.usi not in deferred]
             if others and len(others) < len(deep_enough):
                 held = " ".join(c.usi for c in deep_enough if c.usi in deferred)
-                self.log(f"[Book] {name}: 端歩を後回し: {held} を除外 "
+                label = "△4四歩" if held == "4c4d" else "端歩"
+                self.log(f"[Book] {name}: {label}を後回し: {held} を除外 "
                          f"(残り {len(others)} 手)")
                 deep_enough = others
         # value が同じなら**採用回数の多い手**を採る (makebook 系の補強回数)。

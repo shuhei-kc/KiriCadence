@@ -34,6 +34,8 @@ DEFAULTS = {
     # 自分から突く端歩 (後手の歩が1三のときの▲1六歩、9三のときの▲9六歩) 以外の手があれば
     # そちらを優先する。既定は 0 (無効)。
     "BookEdgePawnLast": "0",
+    # 1 なら、角換わり (同上) の後手番で、同率最善の中に△4四歩以外の手があればそちらを優先する。
+    "BookPawn44Last": "0",
     "BookDepthTie": "0",
     "BookMinerLive": "0",
     "BookMinerWork": "YOSC/runtime/gui",
@@ -67,7 +69,7 @@ REMOVED_KEYS = {
 }
 
 #: usinewgame ごとに再読込するキー (それ以外は起動時のみ)
-RELOADABLE_KEYS = ("BookDir", "BookMinDepth", "TieBreak", "BookDepthBonus", "BookPVMaxPly", "BookEdgePawnLast", "BookDepthTie", "BookMinerLive", "BookMinerWork", "BookMinerRemoteConfig", "BookIgnoreFile", "BookSideFile", "BookStopFile", "ResignFile")
+RELOADABLE_KEYS = ("BookDir", "BookMinDepth", "TieBreak", "BookDepthBonus", "BookPVMaxPly", "BookEdgePawnLast", "BookPawn44Last", "BookDepthTie", "BookMinerLive", "BookMinerWork", "BookMinerRemoteConfig", "BookIgnoreFile", "BookSideFile", "BookStopFile", "ResignFile")
 
 
 class ConfigError(Exception):
@@ -98,6 +100,7 @@ class Config:
     resign_file: str = ""
     book_edge_pawn_last: bool = False
     book_depth_tie: bool = False
+    book_pawn_44_last: bool = False
 
 
 def parse_option_text(text: str) -> tuple[dict[str, str], list[str]]:
@@ -256,6 +259,7 @@ def load_config(path: str | None = None) -> tuple[Config, list[str]]:
         resign_file=_resolve(base_dir, values['ResignFile']),
         book_edge_pawn_last=_validate_flag('BookEdgePawnLast', values['BookEdgePawnLast']),
         book_depth_tie=_validate_flag('BookDepthTie', values['BookDepthTie']),
+        book_pawn_44_last=_validate_flag('BookPawn44Last', values['BookPawn44Last']),
     )
     return config, warnings
 
@@ -317,6 +321,12 @@ def reload_book_settings(config: Config) -> tuple[Config, list[str]]:
                 'BookEdgePawnLast', raw['BookEdgePawnLast']))
         except ConfigError as e:
             warnings.append(f'{e} (前の値 {int(config.book_edge_pawn_last)} を維持)')
+    if "BookPawn44Last" in raw:
+        try:
+            updated = replace(updated, book_pawn_44_last=_validate_flag(
+                'BookPawn44Last', raw['BookPawn44Last']))
+        except ConfigError as e:
+            warnings.append(f'{e} (前の値 {int(config.book_pawn_44_last)} を維持)')
     if "BookDepthTie" in raw:
         try:
             updated = replace(updated, book_depth_tie=_validate_flag(

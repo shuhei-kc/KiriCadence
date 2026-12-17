@@ -111,6 +111,7 @@ class Wrapper:
         self.log(f"[Config] TieBreak={config.tie_break} BookDepthBonus={config.book_depth_bonus} "
                  f"BookPVMaxPly={config.book_pv_max_ply} "
                  f"BookEdgePawnLast={int(config.book_edge_pawn_last)} "
+                 f"BookPawn44Last={int(config.book_pawn_44_last)} "
                  f"BookDepthTie={int(config.book_depth_tie)}")
 
         self.engine = EngineProxy(config.engine_path, config.engine_encoding,
@@ -555,7 +556,8 @@ class Wrapper:
                                       self.tie_breaker, self.rng,
                                       depth_bonus=self.config.book_depth_bonus,
                                       edge_pawn_last=self.config.book_edge_pawn_last,
-                                      depth_tie=self.config.book_depth_tie)
+                                      depth_tie=self.config.book_depth_tie,
+                                      pawn_44_last=self.config.book_pawn_44_last)
         returning = history_return_move(self.board, self.position_counts,
                                         hit, misses)
         if returning is not None:
@@ -772,6 +774,7 @@ class Wrapper:
                 or new_config.book_depth_bonus != self.config.book_depth_bonus
                 or new_config.book_pv_max_ply != self.config.book_pv_max_ply
                 or new_config.book_edge_pawn_last != self.config.book_edge_pawn_last
+                or new_config.book_pawn_44_last != self.config.book_pawn_44_last
                 or new_config.book_depth_tie != self.config.book_depth_tie
                 or new_config.book_dir != self.config.book_dir):
             self.log(f"[Config] 再読込: BookDir={new_config.book_dir} "
@@ -780,6 +783,7 @@ class Wrapper:
                      f"BookDepthBonus={new_config.book_depth_bonus} "
                      f"BookPVMaxPly={new_config.book_pv_max_ply} "
                      f"BookEdgePawnLast={int(new_config.book_edge_pawn_last)} "
+                     f"BookPawn44Last={int(new_config.book_pawn_44_last)} "
                      f"BookDepthTie={int(new_config.book_depth_tie)}")
         self.config = new_config
         self.tie_breaker = make_tie_breaker(self.config.tie_break)
