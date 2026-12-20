@@ -15,7 +15,8 @@ import re
 import random
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from types import MappingProxyType
+from typing import Callable, Mapping
 
 import cshogi  # type: ignore
 
@@ -196,6 +197,33 @@ def pawn_44_push(board) -> frozenset[str]:
     if pieces[_SQ_43] == cshogi.WPAWN and pieces[_SQ_44] == cshogi.NONE:
         return frozenset({"4c4d"})
     return frozenset()
+
+
+def pawn_sacrifice_pushes(board) -> frozenset[str]:
+    """歩の突き捨ての手 (USI)。BookPawnSacLast 用。先手番・後手番とも。
+
+    対象: 自分の歩を空いているマスへ1つ進める手で、進んだ先に相手の歩が
+    利いている (= 進んだ先のもう1つ前に相手の歩がいる) もの。
+    駒を取る手・歩を打つ手・成る手は含まない。戦型や持ち駒は問わない。
+    """
+    black = board.turn == cshogi.BLACK
+    own, theirs = ((cshogi.BPAWN, cshogi.WPAWN) if black
+                   else (cshogi.WPAWN, cshogi.BPAWN))
+    step = -1 if black else 1
+    pieces = board.pieces
+    pushes = set()
+    for sq in range(81):
+        if pieces[sq] != own:
+            continue
+        file, rank = divmod(sq, 9)
+        to_rank, beyond = rank + step, rank + 2 * step
+        if not 0 <= beyond <= 8:
+            continue
+        if (pieces[file * 9 + to_rank] == cshogi.NONE
+                and pieces[file * 9 + beyond] == theirs):
+            pushes.add(f"{file + 1}{'abcdefghi'[rank]}"
+                       f"{file + 1}{'abcdefghi'[to_rank]}")
+    return frozenset(pushes)
 
 
 def read_ignore_patterns(path: str) -> tuple[str, ...]:
@@ -390,6 +418,7 @@ class BookRepository:
               edge_pawn_last: bool = False,
               depth_tie: bool = False,
               pawn_44_last: bool = False,
+              pawn_sac_last: bool = False,
               ) -> tuple[BookHit | None, dict[str, str]]:
         """現局面の採用手を探す。(BookHit または None, ファイル別miss内訳)。
 
@@ -402,9 +431,14 @@ class BookRepository:
         legal = {cshogi.move_to_usi(m) for m in board.legal_moves}
         unpromoted = bishop_unpromoted_moves(board, legal)
         # 端歩は先手番、△4四歩は後手番だけなので、両方が同時に入ることはない
-        deferred = edge_pawn_pushes(board) if edge_pawn_last else frozenset()
+        # 後回しにする手 → ログに出す名前。先に入れた名前を残す
+        deferred: dict[str, str] = {}
+        if pawn_sac_last:
+            deferred.update(dict.fromkeys(pawn_sacrifice_pushes(board), "突き捨て"))
         if pawn_44_last:
-            deferred |= pawn_44_push(board)
+            deferred.update(dict.fromkeys(pawn_44_push(board), "△4四歩"))
+        if edge_pawn_last:
+            deferred.update(dict.fromkeys(edge_pawn_pushes(board), "端歩"))
         rng = rng or random.Random()
         misses: dict[str, str] = {}
 
@@ -459,7 +493,7 @@ class BookRepository:
                    tie_breaker, rng: random.Random,
                    trace: Callable[[str], None] | None, depth_bonus: float = 0,
                    unpromoted: frozenset[str] = frozenset(),
-                   deferred: frozenset[str] = frozenset(),
+                   deferred: Mapping[str, str] = MappingProxyType({}),
                    depth_tie: bool = False):
         """1ファイルの照会。BookHit か miss理由 (str) を返す (§5.2-5.3)。"""
         reply_best = (self._reply_best(probe, full_sfen) if depth_tie else None)
@@ -534,7 +568,7 @@ class BookRepository:
     def _survivors(self, raw_moves, flip: bool, legal: set[str],
                    min_depth: int, name: str, depth_bonus: float = 0,
                    unpromoted: frozenset[str] = frozenset(),
-                   deferred: frozenset[str] = frozenset(),
+                   deferred: Mapping[str, str] = MappingProxyType({}),
                    reply_best: Callable[[str], int | None] | None = None
                    ) -> tuple[list[Candidate], str | None]:
         """§5.3 のフィルタ。(生き残り, 空のときの理由)。
@@ -549,7 +583,8 @@ class BookRepository:
         3a. reply_best があり (BookDepthTie)、元の最善valueが負なら、3 で選ばれた手と
             「本当の value が同じ」手を同率最善に加える (_true_ties)。depth の足切りより先。
         3'. 残った同率最善の中に deferred (先手の自分から突く端歩 = BookEdgePawnLast、
-            後手の△4四歩 = BookPawn44Last) 以外の手があれば、deferred を外す。それしか無ければそのまま (最終手段)。count・deep より先。
+            後手の△4四歩 = BookPawn44Last、
+            歩の突き捨て = BookPawnSacLast) 以外の手があれば、deferred を外す。それしか無ければそのまま (最終手段)。count・deep より先。
         """
         if not raw_moves:
             return [], MISS_NO_MOVES
@@ -601,7 +636,8 @@ class BookRepository:
             others = [c for c in deep_enough if c.usi not in deferred]
             if others and len(others) < len(deep_enough):
                 held = " ".join(c.usi for c in deep_enough if c.usi in deferred)
-                label = "△4四歩" if held == "4c4d" else "端歩"
+                label = "・".join(dict.fromkeys(
+                    deferred[c.usi] for c in deep_enough if c.usi in deferred))
                 self.log(f"[Book] {name}: {label}を後回し: {held} を除外 "
                          f"(残り {len(others)} 手)")
                 deep_enough = others

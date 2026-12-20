@@ -50,7 +50,7 @@ KiriCadence/
 | ある局面に到達した対局では定跡を使わない | `book-stop.txt`（`<b/w/x> position …`）。`BookStopFile` で指す |
 | 投了タイミングの有効・無効、各条件、数値 | `resign.txt`（`名前 値`）。`ResignFile` で指す |
 | 採掘への送信を止める | `config.txt` の `BookMinerLive 0` |
-| 採用ロジックの値 | `config.txt` の `BookMinDepth` / `TieBreak` / `BookDepthBonus` / `BookPVMaxPly` / `BookEdgePawnLast` / `BookPawn44Last` / `BookDepthTie` |
+| 採用ロジックの値 | `config.txt` の `BookMinDepth` / `TieBreak` / `BookDepthBonus` / `BookPVMaxPly` / `BookEdgePawnLast` / `BookPawn44Last` / `BookPawnSacLast` / `BookDepthTie` |
 
 ## エンジンの設定
 
@@ -187,6 +187,11 @@ BookMiner GUI を動かしているPC自身のための経路。
   同率最善の中に△4四歩以外の手があれば、△4四歩を候補から外す。それしか無ければそのまま指す。
   対象は4三の歩を空いている4四へ突く手だけで、4四の駒を取る△同歩は対象外。value が違う手には何もしない。
   働く順番は端歩の後回しと同じで、`BookDepthTie` で加わった手も「ほかの同率最善」に数える。
+- **突き捨ての後回し** (`BookPawnSacLast 1`。既定は 0 = 無効): 同率最善の中に歩の突き捨て以外の手があれば、
+  突き捨てを候補から外す。突き捨てしか無ければそのまま指す。先手番・後手番とも、戦型や持ち駒は問わない。
+  突き捨て = 自分の歩を空いているマスへ1つ進める手で、進んだ先に相手の歩が利いているもの
+  （進んだ先のもう1つ前に相手の歩がいる）。駒を取る手・歩を打つ手・成る手は対象外。
+  value が違う手には何もしない。働く順番は端歩の後回しと同じ。
 - **depth差の同値を最善扱い** (`BookDepthTie 1`。既定は 0 = 無効): 元の最善 value が負の局面で、
   選ばれた手と「本当の value が同じ」手を同率最善に加え、タイブレーク (deep2 など) に渡す。
   ペタショック化は value を末端まで正確に伝えたうえで、書き出すときだけ「最善と同じ value だが
