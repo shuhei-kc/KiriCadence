@@ -4,6 +4,8 @@
   FAKE_LOG        受信コマンドを追記するファイル (検証用)
   FAKE_CRASH_ARM  このファイルが存在する状態で通常goを受けると、
                   ファイルを消してから即異常終了する (1回だけ死ぬ)
+  FAKE_PONDERHIT_CRASH_ARM  このファイルが存在する状態で先読み中に ponderhit を
+                  受けると、ファイルを消してから即異常終了する (1回だけ死ぬ)
   FAKE_SLOW_ARM   このファイルが存在する状態で通常goを受けると、
                   ファイルを消して1秒後にbestmoveを返す (遅延注入)
   FAKE_NOISE      非空ならisready時に「空白のみの行」と「不正UTF-8の行」を
@@ -17,6 +19,7 @@ import time
 
 LOG = os.environ.get("FAKE_LOG")
 ARM = os.environ.get("FAKE_CRASH_ARM")
+HIT_ARM = os.environ.get("FAKE_PONDERHIT_CRASH_ARM")
 SLOW = os.environ.get("FAKE_SLOW_ARM")
 NOISE = os.environ.get("FAKE_NOISE")
 
@@ -85,6 +88,10 @@ def main():
                      "bestmove 3c3d ponder 2f2e")
         elif cmd == "ponderhit":
             if _pondering:
+                if HIT_ARM and os.path.exists(HIT_ARM):
+                    os.remove(HIT_ARM)
+                    log("(crashing)")
+                    os._exit(1)
                 _pondering = False
                 emit("bestmove 5g5f ponder 8c8d")
         elif cmd == "stop":

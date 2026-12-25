@@ -88,6 +88,14 @@ class DecisionLogger:
                      "rejected_move": move, "file": file,
                      "return_sfen": target, "previous_occurrences": occurrences})
 
+    def perpetual_check_rejected(self, sfen: str, ply: int, side: str,
+                                 move: str, file: str) -> None:
+        """選ばれた定跡手が、自分の連続王手で既出局面へ戻るので見送った。"""
+        self._ensure_game()
+        self._write({"event": "miss", "reason": "perpetual_check_guard",
+                     "sfen": sfen, "ply": ply, "side": side,
+                     "rejected_move": move, "file": file})
+
     def miss(self, sfen: str, ply: int, side: str,
              files: dict[str, str] | None = None,
              reason: str | None = None) -> None:

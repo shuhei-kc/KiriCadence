@@ -159,6 +159,7 @@ class TestIntegration(unittest.TestCase):
         self.fake_log = f"{stem}.fake.log"
         self.crash_arm = f"{stem}.crash.arm"
         self.slow_arm = f"{stem}.slow.arm"
+        self.hit_arm = f"{stem}.hit.arm"
 
     def fake_log_size(self) -> int:
         """現時点のログ長。以降の追記だけを読むための基準点。"""
@@ -173,7 +174,8 @@ class TestIntegration(unittest.TestCase):
     def start_wrapper(self, config_path=None, extra_env=None):
         env = {"FAKE_LOG": self.fake_log,
                "FAKE_CRASH_ARM": self.crash_arm,
-               "FAKE_SLOW_ARM": self.slow_arm}
+               "FAKE_SLOW_ARM": self.slow_arm,
+               "FAKE_PONDERHIT_CRASH_ARM": self.hit_arm}
         if extra_env:
             env.update(extra_env)
         return WrapperProc(config_path or self.config_path, env)
@@ -394,6 +396,33 @@ class TestIntegration(unittest.TestCase):
             self.assertIn("setoption name Hash value 256", log)
             self.assertNotIn("setoption name ClearHash", log)  # button除外
             self.assertIn("position startpos moves 2g2f 8c8d 2f2e", log)
+        finally:
+            w.close()
+
+    def test_crash_after_ponderhit_resends_plain_go(self):
+        """的中した後でエンジンが落ちたら、ponder を外した go を送り直す。
+
+        go ponder のまま送り直すと、エンジンはもう来ない ponderhit を待ち続け、
+        GUI は bestmove を受け取れない (時間切れ負け)。"""
+        w = self.start_wrapper()
+        try:
+            self.handshake(w)
+            w.send("isready")
+            w.read_until("readyok")
+            open(self.hit_arm, "w").close()
+            since = self.fake_log_size()
+            w.send("position startpos moves 2g2f 8c8d")     # 定跡外
+            w.send(f"go ponder {GO[3:]}")
+            time.sleep(0.1)
+            w.send("ponderhit")
+            line, _ = w.read_until("bestmove", timeout=15.0)
+            self.assertEqual(line, "bestmove 3c3d ponder 2f2e")
+            log = self.read_fake_log(since)
+            after = log.split("(crashing)", 1)[1]
+            go_lines = [ln for ln in after.splitlines() if ln.startswith("go")]
+            self.assertEqual(len(go_lines), 1, after)
+            self.assertNotIn("ponder", go_lines[0].split())
+            self.assertIn("position startpos moves 2g2f 8c8d", after)
         finally:
             w.close()
 

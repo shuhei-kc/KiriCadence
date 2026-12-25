@@ -84,8 +84,85 @@ def history_return_move(board, counts, hit, misses):
         child = board.copy()
         child.push_usi(usi)
         if counts.get(board_sfen_main(child), 0):
+            # 自分の連続王手で戻る手は、繰り返すと反則負けになるので選ばない。
+            if perpetual_check_return(board, usi):
+                continue
             return usi
     return None
+
+
+def perpetual_check_return(board, usi) -> bool:
+    """usi を指すと「指した側の連続王手」で既出局面へ戻るなら True。
+
+    連続王手の千日手は王手を掛け続けた側の負け。同じ局面が直前に現れた所まで
+    さかのぼり、その間の自分の手がすべて王手だったかを見る (途中に王手でない手が
+    1つでもあれば普通の千日手)。規則は最初の出現からの連続を問うので、直前の1周
+    だけで判定するのは安全側 (危ない手を見逃さない)。
+
+    board は position から指し手を積んで作った盤 (履歴つき) であること。
+    copy() は履歴ごと写すので、元の盤は変えない。
+    """
+    child = board.copy()
+    move = child.move_from_usi(usi)
+    if not move or not child.is_legal(move):
+        return False
+    child.push(move)
+    if not child.is_check():
+        return False
+    target = board_sfen_main(child)
+    for _ in range(len(child.history) // 2):
+        child.pop()     # 自分の手を戻す
+        child.pop()     # 相手の手を戻す → 自分が指した直後の局面
+        if board_sfen_main(child) == target:
+            return True
+        if not child.is_check():
+            return False
+    return False
+
+
+def resend_go_line(line: str, *, pondering: bool, black: bool | None,
+                   elapsed_ms: int) -> str:
+    """エンジン再起動後に送り直す go を組み立てる。
+
+    - 先読みが的中済み (pondering=False) なら ``ponder`` を外す。残したまま送ると、
+      エンジンはもう来ない ponderhit を待ち続ける。
+    - 自分の時計が動き始めてからの経過 (elapsed_ms) を、手番側の持ち時間から引く。
+      持ち時間で足りない分は秒読みから引く。movetime からも引く。
+      先読み中 (pondering=True) は時計が動いていないので引かない。
+
+    数として読めない値や手番が分からないとき (black=None) は、その部分に触らない。
+    """
+    parts = line.split()
+    cut = parts.index("searchmoves") if "searchmoves" in parts else len(parts)
+    head, tail = parts[:cut], parts[cut:]
+    if pondering:
+        return line
+    head = [tok for tok in head if tok != "ponder"]
+    rest = max(0, int(elapsed_ms))
+
+    def value_of(key):
+        try:
+            index = head.index(key)
+            return index, int(head[index + 1])
+        except (ValueError, IndexError):
+            return None
+
+    if rest and black is not None:
+        clock = value_of("btime" if black else "wtime")
+        if clock is not None:
+            index, remaining = clock
+            used = min(max(remaining, 0), rest)
+            head[index + 1] = str(remaining - used)
+            # 持ち時間で引き切れなかった分だけ秒読みへ回す。
+            overflow = rest - used
+            byoyomi = value_of("byoyomi")
+            if overflow and byoyomi is not None and byoyomi[1] > 0:
+                head[byoyomi[0] + 1] = str(max(1, byoyomi[1] - overflow))
+    if rest:
+        movetime = value_of("movetime")
+        if movetime is not None and movetime[1] > 0:
+            head[movetime[0] + 1] = str(max(1, movetime[1] - rest))
+    return " ".join(head + tail)
 
 
 def black_book_return_target(board, counts, usi):
@@ -164,6 +241,12 @@ class Wrapper:
         # --- 再起動リプレイ用 ---
         self.last_position_cmd: str | None = None
         self.last_go_cmd: str | None = None
+        # 送り直す go を組み立てるための、いまの探索の状態 (state_lock で守る)。
+        self.go_pondering = False              # 先読み中で、まだ的中していない
+        self.go_clock_start: float | None = None   # 自分の時計が動き始めた時刻
+        self.go_black: bool | None = None      # その go の手番 (追跡できないとき None)
+        self.go_searchmoves = False            # searchmoves つき (定跡を引かない)
+        self.stop_requested = False            # この探索に stop が来ている
         self.game_started = False
         self.option_journal: dict[str, str] = {}   # name -> setoption行
         self.button_options: set[str] = set()
@@ -369,20 +452,43 @@ class Wrapper:
                 if ok:
                     break
                 time.sleep(0.5 * attempt)   # 一時的な起動失敗に備える
+            resent = None
             with self.state_lock:
                 # 新プロセスに旧探索の残骸は存在しない
                 self.suppress_next_bestmove = False
                 if ok and resend_go and self.last_go_cmd:
                     self.state = SEARCH
+                    # 送信までロックの中で行う。ponderhit / stop の処理 (メイン
+                    # スレッド) と順序が入れ替わると、エンジンが的中済みの先読みに
+                    # 戻ったり、stop を取りこぼしたりする。
+                    resent = self._resend_go_line()
+                    self.engine.send(resent)
+                    stop_after = self.stop_requested
+                    if stop_after:
+                        self.engine.send("stop")
                 else:
                     self.state = IDLE
             if not ok:
                 self.log("[Recovery] 失敗")
                 return False
-            if resend_go and self.last_go_cmd:
-                self.engine.send(self.last_go_cmd)
+            if resent is not None:
+                note = "" if resent == self.last_go_cmd else f" (元: {self.last_go_cmd})"
+                self.log(f"[Recovery] go を送り直し: {resent}{note}"
+                         f"{' + stop' if stop_after else ''}")
             self.log("[Recovery] 完了")
             return True
+
+    def _resend_go_line(self) -> str:
+        """再起動後に送り直す go (state_lock を持って呼ぶ)。"""
+        elapsed_ms = 0
+        if self.go_clock_start is not None:
+            elapsed_ms = int((time.monotonic() - self.go_clock_start) * 1000)
+        try:
+            return resend_go_line(self.last_go_cmd, pondering=self.go_pondering,
+                                  black=self.go_black, elapsed_ms=elapsed_ms)
+        except Exception as e:      # 組み立てに失敗しても対局は続ける
+            self.log(f"[Recovery] go の組み立てに失敗 (元のまま送る): {e!r}")
+            return self.last_go_cmd
 
     def _handshake_after_restart(self) -> bool:
         """usi→usiok, journal再送, isready→readyok, usinewgame, position再送。
@@ -587,6 +693,14 @@ class Wrapper:
                 self._book_probe_state = 'miss'
             return None
 
+        if perpetual_check_return(self.board, hit.usi):
+            self.log(f"[Book] 定跡手 {hit.usi} は自分の連続王手で既出局面へ戻るため不採用 "
+                     f"(book={hit.file_name}) → エンジンへ")
+            self.decisions.perpetual_check_rejected(sfen_main, self.ply, side,
+                                                    hit.usi, hit.file_name)
+            # 意図した不採用。定跡離脱 (BookMiner への投入) には数えない。
+            return None
+
         target = black_book_return_target(self.board, self.position_counts, hit.usi)
         if target is not None:
             self.log(f"[Book] 先手定跡手 {hit.usi} は既出局面へ戻るため不採用 "
@@ -644,6 +758,8 @@ class Wrapper:
                     break
                 usi = returning if returning is not None else hit.usi
                 if black_book_return_target(board, counts, usi) is not None:
+                    break
+                if perpetual_check_return(board, usi):
                     break
                 move = board.move_from_usi(usi)
                 if not move or not board.is_legal(move):
@@ -747,9 +863,14 @@ class Wrapper:
 
         elif cmd == "stop":
             with self.state_lock:
-                searching = (self.state == SEARCH)
-            if searching:
-                self.engine.send("stop")
+                if self.state == SEARCH:
+                    # 転送した直後にエンジンが落ちていた場合に備えて覚えておく
+                    # (再起動後、送り直した go の直後にもう一度送る)。
+                    self.stop_requested = True
+                    self.engine.send("stop")
+                elif self.state == RECOVERY:
+                    self.stop_requested = True
+                    self.log("[Wrapper] 再起動中の stop: 再起動後に送る")
 
         elif cmd == "quit":
             self.engine.send("quit")
@@ -820,8 +941,12 @@ class Wrapper:
                               "bestmove resign")
 
     def _handle_go_impl(self, parts, line) -> None:
+        received = time.monotonic()
         self._abandon_search("new go")   # 通常来ないが残骸探索の安全網
-        special = any(tok in ("infinite", "mate", "ponder")
+        # searchmoves は「この手だけを読め」という指定。定跡が別の手を返すと
+        # 指定を破るので、定跡を引かずに本体へ渡す。
+        self.go_searchmoves = "searchmoves" in parts[1:]
+        special = any(tok in ("infinite", "mate", "ponder", "searchmoves")
                       for tok in parts[1:])
         self._live_game_go = (not any(tok in ('infinite','mate') for tok in parts[1:])
                               and any(tok in ('btime','wtime','byoyomi','movetime') for tok in parts[1:]))
@@ -829,6 +954,8 @@ class Wrapper:
         self.task_emitter.set_game_search(
             not any(tok in ("infinite", "mate") for tok in parts[1:]))
         self.resign.start_search(self._live_game_go, "ponder" in parts[1:])
+        if self.go_searchmoves and self.book_enabled:
+            self.log("[Book] searchmoves つきの go のため定跡を引かない")
         if not special and self.tracking_ok:
             # fail-safe: 定跡側の予期しない例外は「定跡ミス」として
             # エンジンに思考させる。wrapperのバグで対局を壊さない (§8)。
@@ -845,10 +972,17 @@ class Wrapper:
             self.send_gui("info string engine unavailable",
                           "bestmove resign")
             return
+        pondering = "ponder" in parts[1:]
         with self.state_lock:
             self.state = SEARCH
             self.recovered_this_search = False
-        self.last_go_cmd = line
+            self.last_go_cmd = line
+            self.go_pondering = pondering
+            # 先読み中は自分の時計が動いていない (ponderhit で動き出す)。
+            self.go_clock_start = None if pondering else received
+            self.go_black = ((self.board.turn == cshogi.BLACK)
+                             if self.tracking_ok else None)
+            self.stop_requested = False
         self.engine.send(line)
 
     def _handle_ponderhit(self) -> None:
@@ -856,9 +990,10 @@ class Wrapper:
 
         ヒット: 探索を放棄 (stop+握りつぶし) して定跡手を即指し。
         ミス: ponderhit をエンジンへ転送して思考続行。"""
+        received = time.monotonic()
         self._live(self.live_position.ponderhit)
         result = None
-        if self.tracking_ok:
+        if self.tracking_ok and not self.go_searchmoves:
             try:
                 result = self._book_decision()
             except Exception as e:  # fail-safe: エンジン続行
@@ -871,10 +1006,23 @@ class Wrapper:
             self._observe_live_bookminer()
             return
         with self.state_lock:
-            searching = (self.state == SEARCH)
-        if searching:
-            self.resign.ponderhit()
-            self.engine.send("ponderhit")
+            state = self.state
+            # 再起動中 (RECOVERY) でも、的中を待っている先読みがあれば的中として
+            # 扱う。再起動後は ponder を外した通常の go が送り直される。
+            hit = (state == SEARCH
+                   or (state == RECOVERY and self.go_pondering))
+            if hit and self.go_pondering:
+                self.go_pondering = False
+                self.go_clock_start = received
+            if hit:
+                self.resign.ponderhit()     # 転送より先 (的中後の bestmove に間に合わせる)
+            if state == SEARCH:
+                # ロックの中で送る (再起動の go 送り直しと順序を入れ替えない)。
+                self.engine.send("ponderhit")
+        if hit:
+            if state == RECOVERY:
+                self.log("[Wrapper] 再起動中の ponderhit: "
+                         "再起動後に通常の go として送り直す")
             self._observe_live_bookminer()
         else:
             self.log("[Wrapper] 探索なしのponderhitを無視")
