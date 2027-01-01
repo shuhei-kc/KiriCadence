@@ -74,7 +74,8 @@ class RealCases(unittest.TestCase):
     def test_every_reason_is_covered(self):
         for name in ('標準', '中間'):
             seen = {c['expect'] for c in load_cases() if c['setting'] == name}
-            self.assertEqual(seen - {None}, set(R2.REASONS), name)
+            # P (入玉の点数負け) は既定では無効なので、PointsTests で見る
+            self.assertEqual(seen - {None}, set(R2.REASONS) - {'P'}, name)
 
 
 class ParseInfoTests(unittest.TestCase):
@@ -371,6 +372,182 @@ class CleanTests(unittest.TestCase):
         self.assertTrue(judge.last['clean_zone'] and judge.last['short_pv'])
         code, judge = self.run_turns('中間', 'R*5h 5i4h 5b5c', NoCheck=0)
         self.assertFalse(judge.last['short_pv'])
+
+
+class PointsTests(unittest.TestCase):
+    """入玉の点数負け (P)。既定は無効 (PointsValue 0)。
+
+    自分=後手 (玉5九)、相手=先手。相手玉は後手の陣地の5一にいる (入玉)。
+    相手の手 G*9e・G*8e は、自玉からも相手玉からも遠い「その他」の手。
+    """
+    ENTERED = '4K4/9/9/9/9/9/9/9/4k4'
+    ON = dict(R2.PRESETS['中間'], PointsValue=900)
+
+    def play(self, settings, board, hand, side='b', scores=(-1000, -1000), bests=('5i4i', '4i5i'),
+             replies=('G*9e', 'G*8e')):
+        """相手 → 自分 → 相手 の順に進め、自分の2回の手番の判定を返す。"""
+        judge = R2.Judge(settings)
+        judge.new_game()
+        head = f'position sfen {board} {side} {hand} 1 moves '
+        out = []
+        for moves, score, best in ((replies[:1], scores[0], bests[0]),
+                                   ((replies[0], bests[0], replies[1]), scores[1], bests[1])):
+            cmd = head + ' '.join(moves)
+            board_of(cmd)                       # 手が合法か
+            judge.start_search()
+            if score is not None:
+                judge.observe(info(score, best))
+            hit = judge.decide(best, cmd)
+            out.append(hit[0] if hit else None)
+        return out, judge
+
+    def test_points(self):
+        self.assertEqual(R2.points(cshogi.Board()), (27, 27))
+        board = cshogi.Board()
+        board.set_sfen('4K4/9/4+r4/9/9/9/4+B4/9/4k4 b RG2Pb3p 1')
+        # 先手: 馬5 + 飛5 + 金1 + 歩2 = 13。後手: 竜5 + 角5 + 歩3 = 13。玉は数えない
+        self.assertEqual(R2.points(board), (13, 13))
+
+    def test_situation_reports_entering_and_points(self):
+        cmd = f'position sfen {self.ENTERED} b 2G2r2b3p 1 moves G*9e'
+        sit = R2.read_situation(cmd, '5i4i', ['5i4i'], R2.BASE)
+        self.assertEqual((sit['opp_entered'], sit['my_points'], sit['need_points']), (True, 23, 27))
+        cmd = 'position sfen 9/9/9/4K4/9/9/9/9/4k4 b 2G 1 moves G*9e'
+        self.assertFalse(R2.read_situation(cmd, '5i4i', ['5i4i'], R2.BASE)['opp_entered'])
+
+    def test_resigns_on_the_second_turn(self):
+        out, judge = self.play(self.ON, self.ENTERED, '2G')
+        self.assertEqual(out, [None, 'P'])
+        self.assertEqual(judge.last['points'], (0, 27))
+        self.assertTrue(judge.last['entered'] and judge.last['short_twice'])
+
+    def test_off_by_default(self):
+        for name in R2.PRESETS:
+            self.assertEqual(R2.PRESETS[name]['PointsValue'], 0, name)
+            self.assertEqual(self.play(R2.PRESETS[name], self.ENTERED, '2G')[0], [None, None], name)
+
+    def test_needs_the_value_twice(self):
+        self.assertEqual(self.play(self.ON, self.ENTERED, '2G', scores=(-800, -1000))[0], [None, None])
+        self.assertEqual(self.play(self.ON, self.ENTERED, '2G', scores=(-1000, -800))[0], [None, None])
+        self.assertEqual(self.play(self.ON, self.ENTERED, '2G', scores=(None, -1000))[0], [None, None])
+        self.assertEqual(self.play(self.ON, self.ENTERED, '2G', scores=(-900, -900))[0], [None, 'P'])
+
+    def test_needs_the_king_in_my_camp(self):
+        # 相手玉が四段目: まだ入玉していない
+        self.assertEqual(self.play(self.ON, '9/9/9/4K4/9/9/9/9/4k4', '2G')[0], [None, None])
+        # 三段目なら入玉
+        self.assertEqual(self.play(self.ON, '9/9/4K4/9/9/9/9/9/4k4', '2G')[0], [None, 'P'])
+
+    def test_needs_the_board_condition_twice(self):
+        # 1回目の手番では相手玉は四段目。2回目の手番の直前に三段目へ入った: まだ投げない
+        out, judge = self.play(self.ON, '9/9/9/4K4/9/9/9/9/4k4', '2G', replies=('G*9e', '5d5c'))
+        self.assertEqual(out, [None, None])
+        self.assertEqual((judge.last['entered'], judge.last['short_twice']), (True, False))
+        # 1回目は入っていて、2回目の直前に四段目へ出た
+        out, judge = self.play(self.ON, '9/9/4K4/9/9/9/9/9/4k4', '2G', replies=('G*9e', '5c5d'))
+        self.assertEqual(out, [None, None])
+        # 点数: 1回目は 24点 (足りないのは3点)。相手に歩を取られて 23点になった直後: まだ投げない
+        board = '4K4/9/9/9/8p/9/8L/9/4k4'
+        out, _judge = self.play(self.ON, board, '2G2r2b3p', bests=('5i4i', '4i5i'), replies=('G*9e', '1g1e'))
+        self.assertEqual(out, [None, None])
+        # 評価値の無い手番 (定跡手など) をはさむと、盤面の条件も数え直す
+        judge = R2.Judge(self.ON)
+        judge.new_game()
+        head = f'position sfen {self.ENTERED} b 3G 1 moves '
+        seen = []
+        for moves, score, best in (('G*9e', -1000, '5i4i'), ('G*9e 5i4i G*8e', None, '4i5i'),
+                                   ('G*9e 5i4i G*8e 4i5i G*7e', -1000, '5i4i')):
+            judge.start_search()
+            if score is not None:
+                judge.observe(info(score, best))
+            seen.append(judge.decide(best, head + moves))
+        self.assertEqual(seen, [None, None, None])
+
+    def test_points_must_be_short_by_the_margin(self):
+        # 後手は 27点が要る。PointsShort 4 なら 23点以下で投了、24点なら指す
+        self.assertEqual(self.play(self.ON, self.ENTERED, '2G2r2b3p')[0], [None, 'P'])
+        self.assertEqual(self.play(self.ON, self.ENTERED, '2G2r2b4p')[0], [None, None])
+        wide = dict(self.ON, PointsShort=2)
+        self.assertEqual(self.play(wide, self.ENTERED, '2G2r2b5p')[0], [None, 'P'])
+        self.assertEqual(self.play(wide, self.ENTERED, '2G2r2b6p')[0], [None, None])
+
+    def test_sente_needs_28(self):
+        # 自分=先手 (玉5一)、相手=後手 (玉5九＝先手の陣地)。先手は 28点が要るので 24点以下で投了
+        for hand, expect in (('2R2B4P2g', 'P'), ('2R2B5P2g', None)):
+            out, _judge = self.play(self.ON, self.ENTERED, hand, side='w', bests=('5a4a', '4a5a'))
+            self.assertEqual(out, [None, expect], hand)
+
+    def test_recapture_is_played_first(self):
+        # 相手が 6g5h で歩を取った直後。取り返す手 (5i5h) が最善なら指す。ほかの手が最善なら投了
+        board = '4K4/9/8p/9/9/9/3S5/4p4/4k4'
+        replies = ('G*9e', '6g5h')
+        self.assertEqual(self.play(self.ON, board, 'G', bests=('1c1d', '5i5h'), replies=replies)[0], [None, None])
+        self.assertEqual(self.play(self.ON, board, 'G', bests=('1c1d', '1d1e'), replies=replies)[0], [None, 'P'])
+
+    def test_scale_applies_to_the_value(self):
+        self.assertEqual(R2.scaled(dict(R2.BASE, PointsValue=1000), 0.8)['PointsValue'], 800)
+        self.assertEqual(R2.scaled(R2.PRESETS['中間'], 1.2)['PointsValue'], 0)
+
+    def test_real_game(self):
+        # 12-29 の実戦 (後手、相入玉で 14点)。自分の評価値は 254手目 -1516、256手目 -1341、258手目 -1344 で、
+        # 圏内 (-1900) に入らない。盤面の条件がそろうのは 256手目からなので、P は 258手目に出る
+        case = next(c for c in load_cases() if c['what'].startswith('入玉の点数負け'))
+        second = f"{case['position']} {case['bestmove']} 8c7b"
+        for settings, expect in ((R2.scaled(R2.PRESETS['中間'], 0.95), None),
+                                 (dict(R2.scaled(R2.PRESETS['中間'], 0.95), PointsValue=900), 'P')):
+            judge = R2.Judge(settings)
+            judge.new_game()
+            judge.history[R2.ply_of(case['position']) - 2] = case['history'][-1]
+            judge.start_search()
+            judge.observe(case['info'])
+            self.assertIsNone(judge.decide(case['bestmove'], case['position']))
+            self.assertEqual((judge.last['points'], judge.last['short_twice']), ((14, 27), False))
+            judge.start_search()
+            judge.observe(info(-1344, 'G*4a'))
+            hit = judge.decide('G*4a', second)
+            self.assertEqual(hit[0] if hit else None, expect)
+            self.assertEqual((judge.last['points'], judge.last['short_twice']), ((14, 27), True))
+        self.assertEqual(hit[1], '入玉の点数負け (自分 14点、宣言に 27点)')
+
+    def test_settings_file_and_log(self):
+        s = parse_settings('Enabled 1\nScheme 2\n')
+        self.assertEqual((s['PointsValue'], s['PointsShort']), (0, 4))
+        s = parse_settings('Enabled 1\nScheme 2\nScale 1.2\nPointsValue 900\nPointsShort 5\n')
+        self.assertEqual((s['PointsValue'], s['PointsShort']), (900, 5))     # 書いた値に Scale は掛けない
+        with self.assertRaises(ValueError):
+            parse_settings('Scheme 1\nPointsValue 900\n')
+        with self.assertRaises(ValueError):
+            parse_settings('Scheme 2\nPointsValue -1\n')
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        path = Path(temp.name) / 'resign.txt'
+        for text, shown in (('Enabled 1\nScheme 2\n', False),
+                            ('Enabled 1\nScheme 2\nPointsValue 900\nPointsShort 5\n', True)):
+            logs = []
+            judge = ResignJudge(logs.append)
+            path.write_text(text, encoding='utf-8')
+            judge.load(str(path))
+            self.assertEqual(any('入玉の点数 -900 (不足 5点以上)' in l for l in logs), shown, text)
+            self.assertTrue(any('比較=1' in l for l in logs))
+
+    def test_through_the_window(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        path = Path(temp.name) / 'resign.txt'
+        path.write_text('Enabled 1\nScheme 2\nCompare 0\nPointsValue 900\n', encoding='utf-8')
+        logs = []
+        judge = ResignJudge(logs.append)
+        judge.load(str(path))
+        head = f'position sfen {self.ENTERED} b 2G 1 moves '
+        out = []
+        for moves, best in (('G*9e', '5i4i'), ('G*9e 5i4i G*8e', '4i5i')):
+            cmd = head + moves
+            judge.start_search(True, False)
+            judge.observe(info(-1000, best))
+            out.append(judge.decide(f'bestmove {best}', cmd, board_of(cmd)))
+        self.assertIsNone(out[0])
+        self.assertIn('P 入玉の点数負け (自分 0点、宣言に 27点) (評価値 -1000, 前の手番 -1000', out[1])
+        self.assertIn('設定「中間」', out[1])
 
 
 class SettingsTests(unittest.TestCase):

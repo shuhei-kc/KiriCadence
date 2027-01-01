@@ -529,7 +529,8 @@ def describe_settings2(s: dict) -> str:
             f"汚れ止め {line('CleanAt')} (捨て駒={s['NoThrowaway']} 王手={s['NoCheck']}) / "
             f"詰み={s['MateResign']} / 劣等局面の値 {line('InferiorCp')} / "
             f"取り返しは続行={s['HoldRecapture']} / "
-            f"比較={s['Compare']}")
+            + (f"入玉の点数 -{s['PointsValue']} (不足 {s['PointsShort']}点以上) / " if s["PointsValue"] else "")
+            + f"比較={s['Compare']}")
 
 
 def describe_turn2(last: dict) -> str:

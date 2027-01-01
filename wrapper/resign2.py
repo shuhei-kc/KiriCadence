@@ -12,6 +12,8 @@
   M     エンジンが自玉の詰みを読んだ (score mate -N)                  → 投了
   I     評価値 (cp) が -InferiorCp 以下 (劣等局面の値)                 → 投了
   保留  相手が駒を取り、自分の最善手がその升で取り返す手              → 下の判定をしない (指す)
+  P     2回続けて -PointsValue 以下で、その2回とも、相手玉が入玉していて、
+        自分の点数が宣言に必要な点数より PointsShort 以上少ない        → 投了 (既定は無効)
   U     2回続けて -EarlyUke 以下で、相手の直前の手が受けの手           → 投了
   S     2回続けて -CleanAt 以下で、最善手が歩以外の捨て駒              → 指さずに投了
   K     2回続けて -CleanAt 以下で、最善手が駒を取らない王手            → 指さずに投了
@@ -43,6 +45,15 @@ InferiorCp 0 で無効 (そのときは普通の評価値として、F など「
 ※ 優勢な側の +35281 や、探索の途中の枝の値は、終局の手前でなくても出る。ここで見るのは
    自分の手番の root の値だけ。
 
+入玉の点数負け (P) は、評価値ではなく盤面で見る。相手玉がこちらの陣地 (3段) に入っていて、
+自分の点数 (飛・角・竜・馬 5点、玉以外のほかの駒 1点。盤上の全部と持ち駒。合計は 54点) が、
+宣言に必要な点数 (27点法: 先手 28点、後手 27点) より PointsShort 点以上少ないとき。
+自分からは宣言できず、相手は点数が足りている。エンジンによっては、こういう局面の評価値が
+浅いまま動かず、圏内に入らないまま数十手指し続けることがあるので、浅い線 (PointsValue) で見る。
+評価値と同じく、盤面の条件も自分の手番で2回続けて見る (相手玉が一度入ってすぐ出た、
+駒を取られた直後で次に取り返す、という手番で投げないため)。
+PointsValue 0 (既定) で無効。相手が宣言しないエンジンだと、最大手数の引き分けを捨てることになる。
+
 捨て駒 (S) は読み筋の先頭3手で見る (最善手を指す → その升で取られる → 取り返さない)。
 読み筋が3手に足りない・先頭が最善手と違うときは判定できないので、S は働かない
 (Judge.last["short_pv"] に残る。resign.py が wrapper.log に出す)。
@@ -69,6 +80,8 @@ BASE = {
     "NoCheck": 1,          # 駒を取らない王手 (K)
     "MateResign": 1,       # 詰みを読んだら投了 (M)。score mate のときだけ
     "InferiorCp": 30000,   # cp がこの値以下なら1回で投了 (I)。劣等局面の値 -35281 用。0 で無効
+    "PointsValue": 0,      # 入玉の点数負け (P): 2回続けてこの値以下。0 で無効
+    "PointsShort": 4,      # P: 自分の点数が、宣言に必要な点数よりこの点数以上少ない
     "CampRanks": 3,        # 「陣地」の段数
     "Near": 2,             # 詰めろの代用: 自玉からこのマス数以内
 }
@@ -81,11 +94,16 @@ PRESETS = {
 #: 設定ファイルで使える別名 (英字)
 PRESET_ALIASES = {"standard": "標準", "middle": "中間", "slow": "じっくり"}
 #: 評価値の線 (Scale を掛ける項目)
-THRESHOLDS = ("Permit", "EarlyUke", "Quiet", "CheckValue", "Force", "CleanAt")
+THRESHOLDS = ("Permit", "EarlyUke", "Quiet", "CheckValue", "Force", "CleanAt", "PointsValue")
 REASONS = {
     "M": "詰みを読んだ", "I": "劣等局面の値", "U": "受けの手", "S": "捨て駒の前に投了", "K": "王手の前に投了",
     "F": "大差", "T": "詰めろ", "D": "静かな手", "C": "王手", "W": "手数の上限",
+    "P": "入玉の点数負け",
 }
+#: 入玉宣言 (27点法) に必要な点数
+DECLARE_POINTS = {cshogi.BLACK: 28, cshogi.WHITE: 27}
+#: 入玉 (相手玉がこちらの陣地にいる) と見る段数。宣言の決まりと同じ 3段
+ENTER_RANKS = 3
 #: 圏内で指し続けるときの理由 (Judge.last["stay"])
 STAY = {
     "hold": "取り返しが最善", "cap": "駒を取られた直後", "promo": "成られた直後",
@@ -126,6 +144,23 @@ def _dist(a: int, b: int) -> int:
 def _in_camp(color: int, rank: int, ranks: int) -> bool:
     """rank が color 側の陣地か。先手は七〜九段、後手は一〜三段 (ranks=3 のとき)。"""
     return rank > 9 - ranks if color == cshogi.BLACK else rank <= ranks
+
+
+def points(board) -> tuple[int, int]:
+    """(先手, 後手) の点数。飛・角・竜・馬は 5点、玉以外のほかの駒は 1点。盤上の全部と持ち駒を数える。
+
+    宣言で数えるのは敵陣の駒と持ち駒だけなので、これは駒を取らない限りこれ以上にならない上限。
+    2つの合計はいつも 54点。
+    """
+    total = [0, 0]
+    for piece in board.pieces:
+        kind = piece & 15
+        if piece and kind != 8:
+            total[piece >> 4] += 5 if kind in (5, 6, 13, 14) else 1
+    for color in (0, 1):
+        hand = board.pieces_in_hand[color]
+        total[color] += sum(hand[:5]) + 5 * (hand[5] + hand[6])
+    return total[0], total[1]
 
 
 def parse_info(line: str):
@@ -221,6 +256,9 @@ def read_situation(position_cmd: str, bestmove: str, pv: list[str], settings: di
     else:
         kind = "other"
 
+    my_points = points(board)[me]
+    opp_entered = _in_camp(me, _rank(board.king_square(opp)), ENTER_RANKS)
+
     best_capture = best_recapture = best_check = best_throwaway = short_pv = False
     if bestmove and bestmove not in ("resign", "win") and len(bestmove) >= 4:
         try:
@@ -246,6 +284,7 @@ def read_situation(position_cmd: str, bestmove: str, pv: list[str], settings: di
         "best_capture": best_capture, "best_recapture": best_recapture,
         "best_check": best_check, "best_throwaway": best_throwaway,
         "short_pv": short_pv,
+        "opp_entered": opp_entered, "my_points": my_points, "need_points": DECLARE_POINTS[me],
     }
 
 
@@ -275,6 +314,7 @@ class Judge:
         self.settings = dict(settings)
         self.history: dict[int, int | None] = {}   # 手数 → その手番の評価値 (無ければ None)
         self.last: dict | None = None               # 直近の decide の材料 (ログ用)
+        self.short: dict[int, bool] = {}            # 手数 → 入玉の点数負け (P) の盤面の条件がそろっていたか
         self._value: int | None = None
         self._pv: list[str] = []
         self._mate = False
@@ -282,6 +322,7 @@ class Judge:
 
     def new_game(self) -> None:
         self.history = {}
+        self.short = {}
         self.last = None
         self.start_search()
 
@@ -327,7 +368,12 @@ class Judge:
         info = {"ply": ply, "value": value, "prev": prev, "mate": self._mate, "lost": lost,
                 "kind": sit["kind"] if sit else None, "hold": False, "zone": False, "clean_zone": False,
                 "short_pv": False, "stay": None, "code": None, "bound": self._bound,
-                "last": sit["last"] if sit else None, "best": bestmove}
+                "last": sit["last"] if sit else None, "best": bestmove,
+                "points": (sit["my_points"], sit["need_points"]) if sit else None,
+                "entered": bool(sit["opp_entered"]) if sit else False}
+        self.short[ply] = bool(sit and sit["opp_entered"]
+                               and sit["my_points"] <= sit["need_points"] - s["PointsShort"])
+        info["short_twice"] = self.short[ply] and self.short.get(ply - 2, False)
         self.last = info
         if self._bound == "lower":
             # 本当の値はこれ以上。この手番では投了しない (値は履歴に残した)
@@ -336,6 +382,8 @@ class Judge:
             return None
         code = self._code(value, prev, lost, sit, info)
         info["code"] = code
+        if code == "P":
+            return code, f"{REASONS[code]} (自分 {sit['my_points']}点、宣言に {sit['need_points']}点)"
         return (code, REASONS[code]) if code else None
 
     def _code(self, v, prev, lost, sit, info):
@@ -353,6 +401,8 @@ class Judge:
         def twice(limit: int) -> bool:
             return bool(limit) and v <= -limit and prev is not None and prev <= -limit
 
+        if twice(s["PointsValue"]) and not hold and info["short_twice"]:
+            return "P"
         if twice(s["EarlyUke"]) and kind == "uke" and not hold:
             return "U"
         if twice(s["CleanAt"]) and not hold:
