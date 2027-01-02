@@ -57,6 +57,12 @@ PointsValue 0 (既定) で無効。相手が宣言しないエンジンだと、
 捨て駒 (S) は読み筋の先頭3手で見る (最善手を指す → その升で取られる → 取り返さない)。
 読み筋が3手に足りない・先頭が最善手と違うときは判定できないので、S は働かない
 (Judge.last["short_pv"] に残る。resign.py が wrapper.log に出す)。
+
+歩の捨て駒は、叩きの歩などの手筋があるので S に数えない。ただし NoPawnThrowaway 1 なら、
+圏内 (2回続けて -Permit 以下) に入ってからの歩の捨て駒 (打つ手も突く手も。見方は上と同じ) は
+指さずに投了する (記号は S、説明は「歩の捨て駒の前に投了」)。駒を取られた直後・成られた直後・
+王手を掛けられている手番でも働く: 捨てた歩を取られた直後は「駒を取られた直後」になって
+投げられず、歩を捨てては取られる手番が続くのを止めるため。既定は 0 (無効)。
 """
 
 from __future__ import annotations
@@ -78,6 +84,7 @@ BASE = {
     "CleanAt": 1500,       # 2回続けてこの値以下なら、捨て駒・王手は指さずに投了
     "NoThrowaway": 1,      # 歩以外の捨て駒 (S)
     "NoCheck": 1,          # 駒を取らない王手 (K)
+    "NoPawnThrowaway": 0,  # 圏内で、最善手が歩の捨て駒 (S)。0 で無効
     "MateResign": 1,       # 詰みを読んだら投了 (M)。score mate のときだけ
     "InferiorCp": 30000,   # cp がこの値以下なら1回で投了 (I)。劣等局面の値 -35281 用。0 で無効
     "PointsValue": 0,      # 入玉の点数負け (P): 2回続けてこの値以下。0 で無効
@@ -260,6 +267,7 @@ def read_situation(position_cmd: str, bestmove: str, pv: list[str], settings: di
     opp_entered = _in_camp(me, _rank(board.king_square(opp)), ENTER_RANKS)
 
     best_capture = best_recapture = best_check = best_throwaway = short_pv = False
+    best_pawn_throwaway = False
     if bestmove and bestmove not in ("resign", "win") and len(bestmove) >= 4:
         try:
             move = board.move_from_usi(bestmove)
@@ -271,11 +279,15 @@ def read_situation(position_cmd: str, bestmove: str, pv: list[str], settings: di
             board.push(move)
             best_check = bool(board.is_check())
             board.pop()
-            if not best_capture and piece != 1:
+            if not best_capture:
                 if len(pv) >= 3 and pv[0] == bestmove:
-                    best_throwaway = (pv[1][2:4] == bestmove[2:4]
-                                      and pv[2][2:4] != bestmove[2:4])
-                else:
+                    thrown = (pv[1][2:4] == bestmove[2:4]
+                              and pv[2][2:4] != bestmove[2:4])
+                    if piece == 1:
+                        best_pawn_throwaway = thrown
+                    else:
+                        best_throwaway = thrown
+                elif piece != 1:
                     short_pv = True      # 捨て駒かどうかを読み筋で確かめられない
         except Exception:
             pass
@@ -283,6 +295,7 @@ def read_situation(position_cmd: str, bestmove: str, pv: list[str], settings: di
         "kind": kind, "captured": captured, "last": last,
         "best_capture": best_capture, "best_recapture": best_recapture,
         "best_check": best_check, "best_throwaway": best_throwaway,
+        "best_pawn_throwaway": best_pawn_throwaway,
         "short_pv": short_pv,
         "opp_entered": opp_entered, "my_points": my_points, "need_points": DECLARE_POINTS[me],
     }
@@ -384,6 +397,8 @@ class Judge:
         info["code"] = code
         if code == "P":
             return code, f"{REASONS[code]} (自分 {sit['my_points']}点、宣言に {sit['need_points']}点)"
+        if code == "S" and info.get("pawn"):
+            return code, "歩の捨て駒の前に投了"
         return (code, REASONS[code]) if code else None
 
     def _code(self, v, prev, lost, sit, info):
@@ -421,6 +436,9 @@ class Judge:
             return None
         if v <= -s["Force"]:
             return "F"
+        if s["NoPawnThrowaway"] and sit["best_pawn_throwaway"]:
+            info["pawn"] = True
+            return "S"
         if kind == "threat":
             return "T"
         if kind == "uke":

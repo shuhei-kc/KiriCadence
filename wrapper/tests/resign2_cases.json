@@ -758,5 +758,16 @@
   "info": "info depth 20 seldepth 30 multipv 1 score cp -1341 nodes 1 pv 4g5g",
   "bestmove": "4g5g",
   "position": "position startpos moves 2g2f 8c8d 2f2e 8d8e 7g7f 4a3b 8h7g 3c3d 7i8h 2b7g+ 8h7g 3a2b 3i4h 2b3c 4g4f 7a6b 6i7h 9c9d 9g9f 1c1d 1g1f 6c6d 3g3f 6a5b 2i3g 6b6c 5i6h 5a6b 6g6f 7c7d 4h4g 8a7c 6h7i 8b8a 4i4h 5c5d 4h5h 6b7b 7i8h 5b6b 2h2i 4c4d 5g5f 6b5b 7g6h 3c4b 6h6g 4b4c 2e2d 2c2d 2i2d P*2c 2d2i 2a3c 8i7g 7b6b P*2d 2c2d 2i2d P*2c 2d2i 5b5c 3g2e 3c2e 2i2e 5c5b 2e2i 6b5a 8h7i 8e8f 8g8f 8a8f P*8g 8f8a 3f3e 3d3e N*8e N*6a 8g8f 8a8c 7i6h 5a4b P*3f 7c8e 8f8e 3e3f 4g3f P*3d 1f1e 1d1e P*1d 8c8a 1d1c+ 1a1c N*2e N*2a 2e1c+ 2a1c L*2f 3b2b 1i1e B*3h 2i8i P*8h 8i8h 7d7e P*1d P*1b 1d1c+ 1b1c 4f4e 3h1f+ 4e4d 4c4d B*1a 4d3c P*4c 5b4c P*4d 4c4d 1e1c+ 2b1c N*2e N*2a 2e1c+ 1f2f 1c2c 2f3f 2c3c 2a3c S*3a 4b4c G*4b 4c5c 1a3c+ 7e7f 6g7f P*7e N*6e 6d6e 7g6e 5c6d 7f7e 6d7e P*7f 7e6d 3c4d P*7e P*3g 3f3g 4b5a 7e7f P*7g P*4c 4d6b N*4d 5a6a 4d5f 6h7i 6d5e P*5g 5e4f 5g5f S*4i G*5g 4f3f 6b6c 4i5h+ 5g5h 7f7g+ 7h7g P*8g 7g8g P*8f S*4h L*7d 6c7d 3g1i P*2h 3f2f 7d6d 2f1g 6d5d L*2f 5d8a P*2g 4h3g G*1f 8g8f P*5d R*1b P*1e 7i6h 2g2h+ 3g2f 1f2f 1b1e+ P*1f 8a9a P*2e 6h6g 1g1h S*6c 3d3e 6g7f 1f1g+ 5h6g 3e3f 7f7e 3f3g+ 1e1d 5d5e 9a5e P*3h 8e8d 2h3i 8d8c+ S*4d 5e5d N*2g 5d4c 4d3e 7e7d 3g4g 8c7c 3e4f N*6i 2f1f 8f7e 4g5g 6i5g P*8g 8h8g S*7h 8g9g 7h6g+ 9g6g 1i3g 6g8g 1h2i 5g4e 3g4g 1d5d 4f5g 4c3c 9d9e 9f9e 5g4f+ 8g8b+ 4f5f S*6d P*5h N*6h 5f6g 7d8c"
+ },
+ {
+  "setting": "中間",
+  "what": "圏内の歩の捨て駒は既定では指す",
+  "expect": null,
+  "history": [
+   -2665
+  ],
+  "info": "info depth 20 seldepth 30 multipv 1 score cp -3074 nodes 1 pv P*6a 9a6a P*3a",
+  "bestmove": "P*6a",
+  "position": "position startpos moves 2g2f 8c8d 2f2e 8d8e 7g7f 4a3b 8h7g 3c3d 7i6h 2b7g+ 6h7g 3a2b 1g1f 1c1d 6i7h 2b3c 3i3h 7a6b 4g4f 6c6d 3g3f 9c9d 9g9f 6a5b 2i3g 6b6c 5i6h 5a6b 3h4g 7c7d 6g6f 8a7c 6h7i 8b8a 4i5h 5c5d 7i8h 6b7b 2h2i 4c4d 2i2h 3b4b 4g5f 4b3b B*2f 3b4c 4f4e 1d1e 1f1e 3d3e 2f3e 4d4e 2e2d 8e8f 7g8f 3c4d 3e2f P*3e 2d2c+ 3e3f 3g2e B*3g 2c3c 2a3c 2e3c+ 3g2h+ 3c4c 5b4c 5f4e 4d5c P*4d 4c4b 4e3d 2h2g 2f3e N*2c 3e2d R*2h 5h6h 2g4i 4d4c+ 2h2d+ 4c5c 4b5c G*2e 2d1c N*4e 5c5b P*4d P*8e 8f9g P*4b P*2d 3f3g+ 2d2c+ 3g4g 4d4c+ 4b4c 2c1c 4i5i 3d4c 5b4c S*5c 7b8c 5c6b+ S*7b 6b6c 7b6c R*6b S*7b P*4d 4g5h 6h5h 5i5h 4d4c+ G*6g 7h6g 5h6g G*7h 6g4e S*5f B*7a 6b4b+ 4e3f 2e3d 9d9e 9f9e P*9f 9g9f N*8d 5f6g 8d9f 9i9f 3f6i G*6h 6i6h 7h6h 8e8f 8g8f S*9i 8h7g P*8h 6g5f 8h8i+ 4c5c 7a5c 4b5c 9i8h 7g6g 8c8d 6g5h 8h9g+ 5h4g 9g9f 4g3f 1a1c 5c1c 8d9e P*3c N*4b 3c3b+ 4b3d 3f3e 9e8f P*2d 3d4f P*4d 8f9g 4d4c+ 8a8h+ 2d2c+ 8h6h 1c1a 6h2h 3e3d 4f5h+ 5f4e G*3e 3d3e 2h2c G*3d 2c2i N*2e 2i1i N*8d 7b8c 4c5c 1i4i 5c6c G*5e S*5f 5e4e 5f4e G*5e 3e2d 4i4e 2e3c+ 8c8d 6c6d 9g8h 6d7d 8d8e 7d7c 9f8f G*3e 4e4f 1a9a 4f2f 2d1c 2f1e 1c2b 1e2f 3c2c 2f6f 3e4d G*6d 4d5c 5e6e L*8b P*7g L*1b 5d5e B*2a 6f7f B*5a 6d7d 7c6b S*7c 3d3c 7c8b 9a8b S*7c 8b9a N*4e S*9b 7c6b 5c6b"
  }
 ]

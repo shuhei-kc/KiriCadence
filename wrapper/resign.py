@@ -526,7 +526,8 @@ def describe_settings2(s: dict) -> str:
     return (f"設定「{s['Preset']}」×{s['Scale']:g} / 圏内 {line('Permit')} / 受けの手 {line('EarlyUke')} / "
             f"静かな手 {line('Quiet')} / 王手 {line('CheckValue')} / 大差 {line('Force')} / "
             f"上限 {str(s['MaxLostTurns']) + '手' if s['MaxLostTurns'] else 'なし'} / "
-            f"汚れ止め {line('CleanAt')} (捨て駒={s['NoThrowaway']} 王手={s['NoCheck']}) / "
+            f"汚れ止め {line('CleanAt')} (捨て駒={s['NoThrowaway']} 王手={s['NoCheck']}"
+            + (" 圏内の歩=1" if s["NoPawnThrowaway"] else "") + ") / "
             f"詰み={s['MateResign']} / 劣等局面の値 {line('InferiorCp')} / "
             f"取り返しは続行={s['HoldRecapture']} / "
             + (f"入玉の点数 -{s['PointsValue']} (不足 {s['PointsShort']}点以上) / " if s["PointsValue"] else "")

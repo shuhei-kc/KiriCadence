@@ -550,6 +550,114 @@ class PointsTests(unittest.TestCase):
         self.assertIn('設定「中間」', out[1])
 
 
+class PawnThrowawayTests(unittest.TestCase):
+    """圏内の歩の捨て駒 (NoPawnThrowaway)。既定は無効。
+
+    自分=後手 (玉5一、9三に歩、持ち駒は歩)。相手=先手 (玉5九、金5八、持ち駒に金)。
+    1回目の手番: 相手 G*9e のあと、P*5g と金の頭に歩を打つ (5h5g とただで取られる)。
+    2回目の手番: 歩を取られた直後 (相手の手は駒取り)。ここでまた歩を捨てる手が最善。
+    """
+    HEAD = 'position sfen 4k4/9/p8/9/9/9/9/4G4/4K4 b G3p 1 moves '
+    ON = dict(R2.PRESETS['中間'], NoPawnThrowaway=1)
+
+    def play(self, settings, best2='P*5f', pv2='P*5f 5g5f 5a4a', scores=(-3000, -3000)):
+        judge = R2.Judge(settings)
+        judge.new_game()
+        out = []
+        for moves, score, best, pv in (('G*9e', scores[0], 'P*5g', 'P*5g 5h5g 5a4a'),
+                                       ('G*9e P*5g 5h5g', scores[1], best2, pv2)):
+            board_of(self.HEAD + moves)
+            judge.start_search()
+            judge.observe(info(score, pv))
+            out.append(judge.decide(best, self.HEAD + moves))
+        return out, judge
+
+    def test_situation(self):
+        cmd = self.HEAD + 'G*9e P*5g 5h5g'
+        sit = R2.read_situation(cmd, 'P*5f', 'P*5f 5g5f 5a4a'.split(), R2.BASE)
+        self.assertEqual((sit['kind'], sit['best_pawn_throwaway'], sit['best_throwaway'], sit['short_pv']),
+                         ('cap', True, False, False))
+        # 歩を突く手も同じ。取り返す読み筋・3手に足りない読み筋は捨て駒に数えない
+        self.assertTrue(R2.read_situation(cmd, '9c9d', '9c9d 9e9d 5a4a'.split(), R2.BASE)['best_pawn_throwaway'])
+        for pv in ('P*5f 5g5f 4e5f', 'P*5f 5g5f', 'P*5f 5g4g 5a4a', '5a4a 9e9d P*5f'):
+            sit = R2.read_situation(cmd, 'P*5f', pv.split(), R2.BASE)
+            self.assertEqual((sit['best_pawn_throwaway'], sit['short_pv']), (False, False), pv)
+
+    def test_resigns_before_the_second_pawn(self):
+        out, judge = self.play(self.ON)
+        self.assertEqual(out, [None, ('S', '歩の捨て駒の前に投了')])
+        self.assertEqual((judge.last['kind'], judge.last['zone']), ('cap', True))
+        out, _judge = self.play(self.ON, best2='9c9d', pv2='9c9d 9e9d 5a4a')
+        self.assertEqual(out[1], ('S', '歩の捨て駒の前に投了'))
+
+    def test_off_by_default(self):
+        for name in R2.PRESETS:
+            self.assertEqual(R2.PRESETS[name]['NoPawnThrowaway'], 0, name)
+        out, judge = self.play(R2.PRESETS['中間'])
+        self.assertEqual(out, [None, None])
+        self.assertEqual(judge.last['stay'], 'cap')        # 駒を取られた直後なので指す
+
+    def test_only_inside_the_zone(self):
+        # 汚れ止めの線 (-1500) より下でも、圏内 (-2000) に入るまでは歩の手筋として指す
+        self.assertEqual(self.play(self.ON, scores=(-1700, -1700))[0], [None, None])
+        self.assertEqual(self.play(self.ON, scores=(-1700, -3000))[0], [None, None])
+        self.assertEqual(self.play(self.ON, scores=(-2000, -2000))[0][1][0], 'S')
+
+    def test_not_a_throwaway(self):
+        for pv in ('P*5f 5g5f 4e5f',     # 取り返す
+                   'P*5f 5g5f',          # 読み筋が足りない
+                   'P*5f 5g4g 5a4a'):    # 取られない
+            self.assertEqual(self.play(self.ON, pv2=pv)[0], [None, None], pv)
+        # 歩でない手は、これまでどおり
+        self.assertEqual(self.play(self.ON, best2='5a4a', pv2='5a4a 9e9d 4a3a')[0], [None, None])
+
+    def test_real_game(self):
+        # 01-02 の実戦 (後手、238手目)。236手目 -2665・238手目 -3074 で圏内 (-2400)。
+        # 相手が銀を取った直後で、最善手は P*6a (9a6a とただで取られる)。読み筋は実際の進行で代用
+        case = next(c for c in load_cases() if c['what'].startswith('圏内の歩の捨て駒'))
+        base = dict(R2.scaled(R2.PRESETS['中間'], 1.2), MaxLostTurns=8)
+        for settings, expect in ((base, None), (dict(base, NoPawnThrowaway=1), ('S', '歩の捨て駒の前に投了'))):
+            judge = R2.Judge(settings)
+            judge.new_game()
+            judge.history[R2.ply_of(case['position']) - 2] = case['history'][-1]
+            judge.start_search()
+            judge.observe(case['info'])
+            self.assertEqual(judge.decide(case['bestmove'], case['position']), expect)
+            self.assertEqual((judge.last['kind'], judge.last['zone']), ('cap', True))
+
+    def test_settings_file_and_log(self):
+        self.assertEqual(parse_settings('Enabled 1\nScheme 2\n')['NoPawnThrowaway'], 0)
+        self.assertEqual(parse_settings('Enabled 1\nScheme 2\nNoPawnThrowaway 1\n')['NoPawnThrowaway'], 1)
+        with self.assertRaises(ValueError):
+            parse_settings('Scheme 1\nNoPawnThrowaway 1\n')
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        path = Path(temp.name) / 'resign.txt'
+        for text, shown in (('Enabled 1\nScheme 2\n', False), ('Enabled 1\nScheme 2\nNoPawnThrowaway 1\n', True)):
+            logs = []
+            judge = ResignJudge(logs.append)
+            path.write_text(text, encoding='utf-8')
+            judge.load(str(path))
+            self.assertEqual(any('(捨て駒=1 王手=1 圏内の歩=1)' in l for l in logs), shown, text)
+            self.assertEqual(any('(捨て駒=1 王手=1)' in l for l in logs), not shown, text)
+
+    def test_through_the_window(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        path = Path(temp.name) / 'resign.txt'
+        path.write_text('Enabled 1\nScheme 2\nCompare 0\nNoPawnThrowaway 1\n', encoding='utf-8')
+        judge = ResignJudge([].append)
+        judge.load(str(path))
+        out = []
+        for moves, best, pv in (('G*9e', 'P*5g', 'P*5g 5h5g 5a4a'), ('G*9e P*5g 5h5g', 'P*5f', 'P*5f 5g5f 5a4a')):
+            cmd = self.HEAD + moves
+            judge.start_search(True, False)
+            judge.observe(info(-3000, pv))
+            out.append(judge.decide(f'bestmove {best}', cmd, board_of(cmd)))
+        self.assertIsNone(out[0])
+        self.assertIn('S 歩の捨て駒の前に投了 (評価値 -3000, 前の手番 -3000 / 相手 5h5g (駒取り) / 最善 P*5f)', out[1])
+
+
 class SettingsTests(unittest.TestCase):
     def test_scheme_1_is_unchanged(self):
         self.assertEqual(parse_settings(''), KEYS)
